@@ -50,17 +50,16 @@ export evolve!
 
 import FiniteElementContainers as FEC
 import FiniteElementContainers: AbstractField, BCBookKeeping
+import FiniteElementSolvers as FES
 import KernelAbstractions as KA
 import KernelAbstractions: CPU
-# using AlgebraicMultigrid
-using Arpack
 using ConstitutiveModels
 using DocStringExtensions
 using FiniteElementContainers
 using FiniteElementPhysicsKernels
+using FiniteElementSolvers
 using ForwardDiff
 using Krylov
-using LimitedLDLFactorizations
 using LinearAlgebra
 using Printf
 using ReferenceFiniteElements
@@ -75,6 +74,5 @@ include("objectives/Objectives.jl")
 include("Physics.jl")
 include("QOIExtractors.jl")
 include("Simulations.jl")
-include("solvers/Solvers.jl")
 
 end # module

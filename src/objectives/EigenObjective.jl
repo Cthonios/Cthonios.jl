@@ -13,7 +13,7 @@ function EigenObjective(assembler, timer::TimerOutput = TimerOutput())
 end
 
 # TODO we can probably just remove times all together
-function initialize!(::EigenObjective, u, p)
+function FES.initialize!(::EigenObjective, u, p)
     # p.times.time_current = zero(typeof(p.times.time_current))
     return nothing
 end
@@ -63,12 +63,12 @@ function step!(solver, o::EigenObjective, u, p; verbose = false)
     return nothing
 end
 
-function hessian(o::EigenObjective, u, p)
+function FES.hessian(o::EigenObjective, u, p)
     assemble_stiffness!(assembler(o), stiffness!, u, p)
     return stiffness(assembler(o))
 end
 
-function mass_matrix(o::EigenObjective, u, p)
+function FES.mass_matrix(o::EigenObjective, u, p)
     assemble_mass!(assembler(o), mass!, u, p)
-    return FEC.mass(assembler(o))
+    return mass(assembler(o))
 end

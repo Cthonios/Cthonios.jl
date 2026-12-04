@@ -16,7 +16,7 @@ EngineeringSketchPad_jll = {rev = "main", url = "https://github.com/cmhamel/Engi
 
 [compat]
 CEnum = "0.5.0"
-Exodus = "0.15.1"
+Exodus = "0.15"
 Exodus_jll = "9.4.0"
 OCCT_jll = "=7.7.2"
 Printf = "1.11.0"

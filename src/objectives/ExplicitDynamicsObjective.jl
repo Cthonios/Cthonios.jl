@@ -53,7 +53,7 @@ function default_output_settings(::ExplicitDynamicsObjective)
     )
 end
 
-function initialize!(
+function FES.initialize!(
     o::ExplicitDynamicsObjective, u, p;
     CFL = nothing,
     displ_ics = nothing,
@@ -94,16 +94,16 @@ function initialize!(
     end
 
     # calculate mechanics stuff at beginning
-    value(o, u, p)
+    FES.value(o, u, p)
 
     # calculate rhs
-    rhs = -gradient(o, u, p)
+    rhs = -FES.gradient(o, u, p)
     # TODO external force
     # external_force = create_field(o.assembler)
     # o.external_force .= external_force
     # o.inertial_force .= internal_force .- external_force
     # o.solution_rate_rate.data .= o.inertial_force.data ./ o.lumped_mass
-    m = lumped_mass(o, u, p)
+    m = FES.lumped_mass(o, u, p)
     o.a .= rhs ./ m
     return nothing
 end
@@ -125,9 +125,9 @@ function step!(solver, o::ExplicitDynamicsObjective, u, p; verbose = true)
         # "solve"
         @timeit o.timer "solve" begin
             @timeit o.timer "gradient" begin
-                R_eff = gradient(o, u, p)
+                R_eff = FES.gradient(o, u, p)
             end
-            m = lumped_mass(o, u, p)
+            m = FES.lumped_mass(o, u, p)
             @timeit o.timer "solve" begin
                 @. o.a = -(R_eff / m)
             end
@@ -139,12 +139,12 @@ function step!(solver, o::ExplicitDynamicsObjective, u, p; verbose = true)
         end
 
         # evaluate stuff at end of step
-        value(o, u, p)
+        FES.value(o, u, p)
     end
     _step_log(o, p)
 end
 
-function gradient(o::ExplicitDynamicsObjective, u, p)
+function FES.gradient(o::ExplicitDynamicsObjective, u, p)
     # o.inertial_force .= lumped_mass .* o.a
     assemble_vector!(assembler(o), residual!, u, p)
     # o.internal_force .= assembler(o).residual_storage
@@ -154,11 +154,11 @@ function gradient(o::ExplicitDynamicsObjective, u, p)
     return residual(assembler(o))
 end
 
-function lumped_mass(o::ExplicitDynamicsObjective, u, p)
+function FES.lumped_mass(o::ExplicitDynamicsObjective, u, p)
     return o.lumped_mass
 end
 
-function value(o::ExplicitDynamicsObjective, u, p)
+function FES.value(o::ExplicitDynamicsObjective, u, p)
     # TODO external energy
     o.external_energy = zero(o.external_energy)
     assemble_scalar!(assembler(o), energy, u, p)

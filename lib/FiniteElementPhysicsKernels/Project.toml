@@ -9,8 +9,11 @@ FiniteElementContainers = "d08262e4-672f-4e7f-a976-f2cea5767631"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 Tensors = "48a634ad-e948-5137-8d70-aa71f2a747f4"
 
+[sources]
+FiniteElementContainers = {path = "../../../FiniteElementContainers.jl"}
+
 [compat]
 ConstitutiveModels = "0.4.2"
-FiniteElementContainers = "0.15.4"
+#FiniteElementContainers = "0.16"
 StaticArrays = "1.9.24"
 Tensors = "1.17.2"

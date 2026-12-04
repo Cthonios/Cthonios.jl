@@ -13,17 +13,17 @@ function default_output_settings(::HeatConductionObjective)
     return OutputSettings(; displacement = false, temperature = true)
 end
 
-function gradient(o::HeatConductionObjective, u, p)
+function FES.gradient(o::HeatConductionObjective, u, p)
     assemble_vector!(assembler(o), residual!, u, p)
     return residual(assembler(o))
 end
 
-function hessian(o::HeatConductionObjective, u, p)
+function FES.hessian(o::HeatConductionObjective, u, p)
     assemble_stiffness!(assembler(o), stiffness!, u, p)
     return stiffness(assembler(o))
 end
 
-function initialize!(::HeatConductionObjective, u, p)
+function FES.initialize!(::HeatConductionObjective, u, p)
     return nothing
 end
 
@@ -46,7 +46,7 @@ function step!(solver, o::HeatConductionObjective, u, p; verbose = false)
     FEC.update_time!(p)
     FEC.update_bc_values!(p, assembler(o))
     _step_begin_banner(o, p; verbose = verbose)
-    solve!(solver, o, u, p)
+    FES.solve!(solver, o, u, p)
 
     copyto!(p.field_old, p.field)
     _step_end_banner(o, p; verbose = verbose)

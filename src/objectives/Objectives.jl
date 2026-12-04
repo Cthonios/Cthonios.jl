@@ -14,26 +14,6 @@ Base.@kwdef struct OutputSettings
     output_exodus_every::Int = 1
 end
 
-"""
-"""
-abstract type AbstractObjective{
-    RT <: Number,
-    RV <: AbstractArray{RT, 1},
-    A # Assembler type
-} end
-
-function FiniteElementContainers.create_field(o::AbstractObjective)
-    return FiniteElementContainers.create_field(o.assembler)
-end
-
-function FiniteElementContainers.create_unknowns(o::AbstractObjective)
-    return FiniteElementContainers.create_unknowns(o.assembler)
-end
-
-function assembler(o::AbstractObjective)
-    return o.assembler
-end
-
 function default_output_settings(::AbstractObjective)
     return OutputSettings()
 end
@@ -79,7 +59,7 @@ function run!(
     verbose::Bool = true
 )
     pp = initialize_postprocessor(mesh, output_file, objective, output_settings)
-    initialize!(objective, u, p; initialize_settings...)
+    FES.initialize!(objective, u, p; initialize_settings...)
     time_end = p.times.time_end
     n = 2
     try

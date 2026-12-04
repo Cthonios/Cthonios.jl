@@ -64,7 +64,7 @@ function default_output_settings(::ImplicitDynamicsObjective)
     return OutputSettings(; acceleration = true, velocity = true)
 end
 
-function initialize!(
+function FES.initialize!(
     o::ImplicitDynamicsObjective, u, p;
     displ_ics = nothing,
     vel_ics = nothing
@@ -115,20 +115,20 @@ function step!(solver, o::ImplicitDynamicsObjective, u, p; verbose = true)
     fill!(o.du, zero(eltype(o.du)))
 
     # solve
-    solve!(solver, o, u, p)
+    FES.solve!(solver, o, u, p)
 
     # correct
     @. o.a = c_M * (u - o.u_pred)
     @. o.v += Δt * o.γ * o.a
 
     # update some values
-    value(o, u, p)
+    FES.value(o, u, p)
 
     _step_end_banner(o, p; verbose = verbose)
     return nothing
 end
 
-function gradient(o::ImplicitDynamicsObjective, u, p)
+function FES.gradient(o::ImplicitDynamicsObjective, u, p)
     Δt = FiniteElementContainers.time_step(p)
     c_M = one(Δt) / (o.β * Δt * Δt)
 
@@ -145,7 +145,7 @@ function gradient(o::ImplicitDynamicsObjective, u, p)
     return o.R_eff
 end
 
-function hessian(o::ImplicitDynamicsObjective, u, p; symmetric = false)
+function FES.hessian(o::ImplicitDynamicsObjective, u, p; symmetric = false)
     # assumes assemble_mass! has already been called
     Δt = FiniteElementContainers.time_step(p)
     c_M = one(Δt) / (o.β * Δt * Δt)
@@ -161,7 +161,7 @@ function hessian(o::ImplicitDynamicsObjective, u, p; symmetric = false)
     return H
 end
 
-function hvp(o::ImplicitDynamicsObjective, u, v, p)
+function FES.hvp(o::ImplicitDynamicsObjective, u, v, p)
     Δt = FiniteElementContainers.time_step(p)
     c_M = one(Δt) / (o.β * Δt * Δt)
 
@@ -180,7 +180,7 @@ function hvp(o::ImplicitDynamicsObjective, u, v, p)
     return o.hvp_scratch
 end
 
-function value(o::ImplicitDynamicsObjective, u, p)
+function FES.value(o::ImplicitDynamicsObjective, u, p)
     # TODO external energy
     o.external_energy = zero(o.external_energy)
     assemble_scalar!(assembler(o), energy, u, p)
