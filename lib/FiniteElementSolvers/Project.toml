@@ -1,0 +1,25 @@
+name = "FiniteElementSolvers"
+uuid = "86710a4e-e695-407e-9d77-ea455ae9312c"
+version = "0.1.0"
+authors = ["Craig M. Hamel <cmhamel32@gmail.com>"]
+
+[deps]
+AlgebraicMultigrid = "2169fc97-5a83-5252-b627-83903c6c433c"
+Arpack = "7d9fca2a-8960-54d3-9f78-7d1dccf2cb97"
+DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
+FiniteElementContainers = "d08262e4-672f-4e7f-a976-f2cea5767631"
+Krylov = "ba0b0d4f-ebba-5204-a429-3ac8c609bfb7"
+LimitedLDLFactorizations = "f5a24dde-3ab7-510b-b81b-6a72c6098d3b"
+LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+Printf = "de0858da-6303-5e67-8744-51eddeeeb8d7"
+TimerOutputs = "a759f4b9-e2f1-59dc-863e-4aeb61b1ea8f"
+
+[compat]
+AlgebraicMultigrid = "2.0.2"
+Arpack = "0.5"
+DocStringExtensions = "0.9.5"
+Krylov = "0.10.12 - 0.10"
+LimitedLDLFactorizations = "0.5"
+LinearAlgebra = "1.13.0"
+Printf = "1.11.0"
+TimerOutputs = "0.5, 1"
