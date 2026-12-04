@@ -19,6 +19,7 @@ export update_preconditioner!
 export solve!
 
 import FiniteElementContainers as FEC
+using Arpack
 using DocStringExtensions
 using FiniteElementContainers
 using FiniteElementSolvers

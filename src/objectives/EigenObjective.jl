@@ -48,7 +48,7 @@ function run!(
     verbose::Bool = true
 )
     pp = initialize_postprocessor(mesh, output_file, objective, output_settings)
-    initialize!(objective, u, p)
+    FES.initialize!(objective, u, p)
     step!(solver, objective, u, p; verbose = verbose)
     try
         postprocess!(pp, output_settings, 1, objective, u, p)
@@ -59,7 +59,7 @@ function run!(
 end
 
 function step!(solver, o::EigenObjective, u, p; verbose = false)
-    solve!(solver, o, u, p)
+    FES.solve!(solver, o, u, p)
     return nothing
 end
 
