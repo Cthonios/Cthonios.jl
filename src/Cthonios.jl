@@ -1,6 +1,6 @@
 module Cthonios
 
-# Re-exports
+# Re-exports from FiniteElementContainers
 export DirichletBC
 export InitialCondition
 export NeumannBC
@@ -9,10 +9,25 @@ export ThreeDimensional
 export TimerOutput
 export TimeStepper
 export UnstructuredMesh
+export create_unknowns
 export energy
 export residual
 export stiffness
 export @SVector
+
+# re-exports from FiniteElementSolvers
+export CholeskyPreconditioner
+export EigenSolver
+export ExplicitSolver
+export ImplicitSolver
+export JacobiPreconditioner
+export LLDLPreconditioner
+export LUPreconditioner
+export NoPreconditioner
+export NoPredictor
+export TangentPredictor
+export TrustRegionSolver
+export initialize!
 
 # Cthonios exports
 export ContactPair
@@ -31,42 +46,54 @@ export ScalarQOIExtractor
 
 # sims
 export SingleDomainSimulation
-
-# solver stuff
-# export AMGPreconditioner
-export CholeskyPreconditioner
-export EigenSolver
-export ExplicitSolver
-export ImplicitSolver
-export JacobiPreconditioner
-export LLDLPreconditioner
-export LUPreconditioner
-export NoPreconditioner
-export NoPredictor
-export TangentPredictor
-export TrustRegionSolver
-export create_unknowns
-export evolve!
+# export evolve!
 
 import FiniteElementContainers as FEC
-import FiniteElementContainers: AbstractField, BCBookKeeping
+import FiniteElementContainers: 
+    AbstractField,
+    BCBookKeeping,
+    DofManager,
+    FunctionSpace,
+    H1Field,
+    InitialCondition,
+    DirichletBC,
+    L2Field,
+    NeumannBC,
+    PlaneStrain,
+    PostProcessor,
+    ScalarFunction,
+    SparseMatrixAssembler,
+    ThreeDimensional,
+    TimeStepper,
+    UnstructuredMesh,
+    VectorFunction,
+    create_field,
+    create_parameters,
+    create_unknowns,
+    energy,
+    mass,
+    mass!,
+    mass_action,
+    residual,
+    residual!,
+    stiffness,
+    stiffness!,
+    stiffness_action!
 import FiniteElementSolvers as FES
+import ForwardDiff
 import KernelAbstractions as KA
 import KernelAbstractions: CPU
+import Tensors: SymmetricTensor, Tensor, symmetric
 using ConstitutiveModels
 using DocStringExtensions
-using FiniteElementContainers
 using FiniteElementPhysicsKernels
 using FiniteElementSolvers
-using ForwardDiff
 using Krylov
 using LinearAlgebra
 using Printf
 using ReferenceFiniteElements
-using SparseArrays
 using StaticArrays
 using StructArrays
-using Tensors
 using TimerOutputs
 
 include("contact/Contact.jl")

@@ -81,16 +81,16 @@ end
 abstract type AbstractSolidMechanicsObjective{RT, RV, A} <: AbstractObjective{RT, RV, A} end
 
 function postprocess!(pp::PostProcessor, output_settings, n, ::AbstractSolidMechanicsObjective, u, p)
-    write_times(pp, n, FEC.current_time(p.times))
+    FEC.write_times(pp, n, FEC.current_time(p.times))
     dim = size(p.field, 1)
     if output_settings.acceleration
-        write_field(pp, n, _vector_field_names("acceleration", dim), p.field)
+        FEC.write_field(pp, n, _vector_field_names("acceleration", dim), p.field)
     end
     if output_settings.displacement
-        write_field(pp, n, _vector_field_names("displ", dim), p.field)
+        FEC.write_field(pp, n, _vector_field_names("displ", dim), p.field)
     end
     if output_settings.velocity
-        write_field(pp, n, _vector_field_names("velocity", dim), p.field)
+        FEC.write_field(pp, n, _vector_field_names("velocity", dim), p.field)
     end
 end
 
@@ -133,7 +133,7 @@ end
 # logging hooks
 function _step_begin_banner(::AbstractObjective, p; verbose::Bool = true)
     if verbose
-        time_curr = FiniteElementContainers.current_time(p.times)
+        time_curr = FEC.current_time(p.times)
         time_start = sum(p.times.time_start)
         time_end = sum(p.times.time_end)
         str = "\n" * repeat('=', 132) * "\n"

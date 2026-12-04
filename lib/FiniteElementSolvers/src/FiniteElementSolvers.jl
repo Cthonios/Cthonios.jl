@@ -15,14 +15,19 @@ export NoPredictor
 export TangentPredictor
 export TrustRegionSolver
 export assembler
+export gradient
+export hessian
+export initialize!
+export lumped_mass
+export mass_matrix
 export update_preconditioner!
+export value
 export solve!
 
 import FiniteElementContainers as FEC
 using Arpack
 using DocStringExtensions
 using FiniteElementContainers
-using FiniteElementSolvers
 using Krylov
 using LinearAlgebra
 using Printf

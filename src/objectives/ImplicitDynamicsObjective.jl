@@ -82,14 +82,14 @@ function FES.initialize!(
 
     if vel_ics !== nothing
         v_all = create_field(o)
-        FiniteElementContainers.update_ic_values!(vel_ics, p.coords)
-        FiniteElementContainers.update_field_ics!(v_all, vel_ics)
-        FiniteElementContainers.extract_field_unknowns!(o.v, assembler(o).dof, v_all)
+        FEC.update_ic_values!(vel_ics, p.coords)
+        FEC.update_field_ics!(v_all, vel_ics)
+        FEC.extract_field_unknowns!(o.v, assembler(o).dof, v_all)
     end
 
     # setup mass matrix once
-    assemble_mass!(assembler(o), mass!, u, p)
-    M = mass(assembler(o))
+    FEC.assemble_mass!(assembler(o), mass!, u, p)
+    M = FEC.mass(assembler(o))
 
     # rhs = -gradient(o, u, p)
     rhs = -_internal_force(o, u, p)
@@ -99,9 +99,9 @@ function FES.initialize!(
 end
 
 function step!(solver, o::ImplicitDynamicsObjective, u, p; verbose = true)
-    FiniteElementContainers.update_time!(p)
-    FiniteElementContainers.update_bc_values!(p, assembler(o))
-    Δt = FiniteElementContainers.time_step(p)
+    FEC.update_time!(p)
+    FEC.update_bc_values!(p, assembler(o))
+    Δt = FEC.time_step(p)
     _step_begin_banner(o, p; verbose = verbose)
 
     # predict
@@ -115,21 +115,21 @@ function step!(solver, o::ImplicitDynamicsObjective, u, p; verbose = true)
     fill!(o.du, zero(eltype(o.du)))
 
     # solve
-    FES.solve!(solver, o, u, p)
+    solve!(solver, o, u, p)
 
     # correct
     @. o.a = c_M * (u - o.u_pred)
     @. o.v += Δt * o.γ * o.a
 
     # update some values
-    FES.value(o, u, p)
+    value(o, u, p)
 
     _step_end_banner(o, p; verbose = verbose)
     return nothing
 end
 
 function FES.gradient(o::ImplicitDynamicsObjective, u, p)
-    Δt = FiniteElementContainers.time_step(p)
+    Δt = FEC.time_step(p)
     c_M = one(Δt) / (o.β * Δt * Δt)
 
     # get gradient
@@ -139,40 +139,40 @@ function FES.gradient(o::ImplicitDynamicsObjective, u, p)
     @. o.du = u - o.u_pred
 
     # need mass action
-    assemble_matrix_free_action!(assembler(o), mass_action, u, o.du, p)
-    M_du = FiniteElementContainers.hvp(assembler(o), o.du)
+    FEC.assemble_matrix_free_action!(assembler(o), mass_action, u, o.du, p)
+    M_du = FEC.hvp(assembler(o), o.du)
     @. o.R_eff = ((1 + o.α_hht) * R_int + c_M * M_du - o.α_hht * o.F_int_n)
     return o.R_eff
 end
 
 function FES.hessian(o::ImplicitDynamicsObjective, u, p; symmetric = false)
     # assumes assemble_mass! has already been called
-    Δt = FiniteElementContainers.time_step(p)
+    Δt = FEC.time_step(p)
     c_M = one(Δt) / (o.β * Δt * Δt)
     asm = assembler(o)
-    assemble_stiffness!(asm, stiffness!, u, p)
+    FEC.assemble_stiffness!(asm, stiffness!, u, p)
     @. asm.stiffness_storage += c_M * asm.mass_storage
 
     if symmetric
-        H = stiffness(asm) |> Symmetric
+        H = FEC.stiffness(asm) |> Symmetric
     else
-        H = stiffness(asm)
+        H = FEC.stiffness(asm)
     end
     return H
 end
 
 function FES.hvp(o::ImplicitDynamicsObjective, u, v, p)
-    Δt = FiniteElementContainers.time_step(p)
+    Δt = FEC.time_step(p)
     c_M = one(Δt) / (o.β * Δt * Δt)
 
-    assemble_matrix_free_action!(assembler(o), stiffness_action, u, v, p)
-    Kv = FiniteElementContainers.hvp(assembler(o), v)
+    FEC.assemble_matrix_free_action!(assembler(o), stiffness_action, u, v, p)
+    Kv = FEC.hvp(assembler(o), v)
 
     o.hvp_scratch .= Kv
 
-    assemble_matrix_free_action!(assembler(o), mass_action, u, v, p)
+    FEC.assemble_matrix_free_action!(assembler(o), mass_action, u, v, p)
 
-    Mv = FiniteElementContainers.hvp(assembler(o), v)
+    Mv = FEC.hvp(assembler(o), v)
 
     # (K + c_M M)v
     @. o.hvp_scratch += c_M * Mv
@@ -183,13 +183,13 @@ end
 function FES.value(o::ImplicitDynamicsObjective, u, p)
     # TODO external energy
     o.external_energy = zero(o.external_energy)
-    assemble_scalar!(assembler(o), energy, u, p)
+    FEC.assemble_scalar!(assembler(o), energy, u, p)
     o.internal_energy = sum(assembler(o).scalar_quadrature_storage)
     @. o.du = u - o.u_pred
-    assemble_matrix_free_action!(assembler(o), mass_action, u, o.du, p)
-    Mdu = FiniteElementContainers.hvp(assembler(o), o.du)
+    FEC.assemble_matrix_free_action!(assembler(o), mass_action, u, o.du, p)
+    Mdu = FEC.hvp(assembler(o), o.du)
 
-    Δt = FiniteElementContainers.time_step(p)
+    Δt = FEC.time_step(p)
     c_M = one(Δt) / (o.β * Δt * Δt)
 
     o.kinetic_energy = 0.5 * c_M * dot(o.du, Mdu)
@@ -201,12 +201,12 @@ end
 # because that's what it really is
 function _internal_force(o::ImplicitDynamicsObjective, u, p)
     # o.inertial_force .= lumped_mass .* o.a
-    assemble_vector!(assembler(o), residual!, u, p)
+    FEC.assemble_vector!(assembler(o), residual!, u, p)
     # o.internal_force .= assembler(o).residual_storage
-    assemble_vector_neumann_bc!(assembler(o), u, p)
-    assemble_vector_source!(assembler(o), u, p)
+    FEC.assemble_vector_neumann_bc!(assembler(o), u, p)
+    FEC.assemble_vector_source!(assembler(o), u, p)
     # o.external_force .= assembler(o).residual_storage .- o.internal_force
-    return residual(assembler(o))
+    return FEC.residual(assembler(o))
 end
 
 function _step_end_banner(o::ImplicitDynamicsObjective, p; verbose::Bool = true)

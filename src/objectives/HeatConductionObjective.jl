@@ -14,13 +14,13 @@ function default_output_settings(::HeatConductionObjective)
 end
 
 function FES.gradient(o::HeatConductionObjective, u, p)
-    assemble_vector!(assembler(o), residual!, u, p)
-    return residual(assembler(o))
+    FEC.assemble_vector!(assembler(o), residual!, u, p)
+    return FEC.residual(assembler(o))
 end
 
 function FES.hessian(o::HeatConductionObjective, u, p)
-    assemble_stiffness!(assembler(o), stiffness!, u, p)
-    return stiffness(assembler(o))
+    FEC.assemble_stiffness!(assembler(o), stiffness!, u, p)
+    return FEC.stiffness(assembler(o))
 end
 
 function FES.initialize!(::HeatConductionObjective, u, p)
@@ -28,9 +28,9 @@ function FES.initialize!(::HeatConductionObjective, u, p)
 end
 
 function postprocess!(pp::PostProcessor, output_settings, n, objective::HeatConductionObjective, u, p)
-    write_times(pp, n, FEC.current_time(p.times))
+    FEC.write_times(pp, n, FEC.current_time(p.times))
     if output_settings.temperature
-        write_field(pp, n, ("temperature",), p.field)
+        FEC.write_field(pp, n, ("temperature",), p.field)
     end
 end
 
@@ -46,7 +46,7 @@ function step!(solver, o::HeatConductionObjective, u, p; verbose = false)
     FEC.update_time!(p)
     FEC.update_bc_values!(p, assembler(o))
     _step_begin_banner(o, p; verbose = verbose)
-    FES.solve!(solver, o, u, p)
+    solve!(solver, o, u, p)
 
     copyto!(p.field_old, p.field)
     _step_end_banner(o, p; verbose = verbose)

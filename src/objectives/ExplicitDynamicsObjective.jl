@@ -94,16 +94,16 @@ function FES.initialize!(
     end
 
     # calculate mechanics stuff at beginning
-    FES.value(o, u, p)
+    value(o, u, p)
 
     # calculate rhs
-    rhs = -FES.gradient(o, u, p)
+    rhs = -gradient(o, u, p)
     # TODO external force
     # external_force = create_field(o.assembler)
     # o.external_force .= external_force
     # o.inertial_force .= internal_force .- external_force
     # o.solution_rate_rate.data .= o.inertial_force.data ./ o.lumped_mass
-    m = FES.lumped_mass(o, u, p)
+    m = lumped_mass(o, u, p)
     o.a .= rhs ./ m
     return nothing
 end
@@ -125,9 +125,9 @@ function step!(solver, o::ExplicitDynamicsObjective, u, p; verbose = true)
         # "solve"
         @timeit o.timer "solve" begin
             @timeit o.timer "gradient" begin
-                R_eff = FES.gradient(o, u, p)
+                R_eff = gradient(o, u, p)
             end
-            m = FES.lumped_mass(o, u, p)
+            m = lumped_mass(o, u, p)
             @timeit o.timer "solve" begin
                 @. o.a = -(R_eff / m)
             end
@@ -139,19 +139,19 @@ function step!(solver, o::ExplicitDynamicsObjective, u, p; verbose = true)
         end
 
         # evaluate stuff at end of step
-        FES.value(o, u, p)
+        value(o, u, p)
     end
     _step_log(o, p)
 end
 
 function FES.gradient(o::ExplicitDynamicsObjective, u, p)
     # o.inertial_force .= lumped_mass .* o.a
-    assemble_vector!(assembler(o), residual!, u, p)
+    FEC.assemble_vector!(assembler(o), residual!, u, p)
     # o.internal_force .= assembler(o).residual_storage
-    assemble_vector_neumann_bc!(assembler(o), u, p)
-    assemble_vector_source!(assembler(o), u, p)
+    FEC.assemble_vector_neumann_bc!(assembler(o), u, p)
+    FEC.assemble_vector_source!(assembler(o), u, p)
     # o.external_force .= assembler(o).residual_storage .- o.internal_force
-    return residual(assembler(o))
+    return FEC.residual(assembler(o))
 end
 
 function FES.lumped_mass(o::ExplicitDynamicsObjective, u, p)
@@ -161,7 +161,7 @@ end
 function FES.value(o::ExplicitDynamicsObjective, u, p)
     # TODO external energy
     o.external_energy = zero(o.external_energy)
-    assemble_scalar!(assembler(o), energy, u, p)
+    FEC.assemble_scalar!(assembler(o), energy, u, p)
     o.internal_energy = sum(assembler(o).scalar_quadrature_storage)
     map!((m, v) -> m * v * v, o.value_scratch, o.lumped_mass, o.v)
     o.kinetic_energy = reduce(+, o.value_scratch)

@@ -31,17 +31,17 @@ end
 
 # objective hooks
 function FES.gradient(o::QuasiStaticObjective, u, p)
-    assemble_vector!(assembler(o), residual!, u, p)
+    FEC.assemble_vector!(assembler(o), residual!, u, p)
     o.internal_force .= assembler(o).residual_storage
-    assemble_vector_neumann_bc!(assembler(o), u, p) # for tractions
-    assemble_vector_source!(assembler(o), u, p)     # for body forces
+    FEC.assemble_vector_neumann_bc!(assembler(o), u, p) # for tractions
+    FEC.assemble_vector_source!(assembler(o), u, p)     # for body forces
     o.external_force .= assembler(o).residual_storage .- o.internal_force
     return residual(assembler(o))
 end
 
 function FES.hessian(o::QuasiStaticObjective, u, p)
-    assemble_stiffness!(assembler(o), stiffness!, u, p)
-    return stiffness(assembler(o))
+    FEC.assemble_stiffness!(assembler(o), stiffness!, u, p)
+    return FEC.stiffness(assembler(o))
 end
 
 function hessian_symmetric(o::QuasiStaticObjective, u, p)
@@ -51,8 +51,8 @@ end
 
 function FES.hvp(o::QuasiStaticObjective, u, v, p)
     asm = assembler(o)
-    assemble_matrix_action!(asm, stiffness_action!, u, v, p)
-    return FiniteElementContainers.hvp(asm, v)
+    FEC.assemble_matrix_action!(asm, stiffness_action!, u, v, p)
+    return FEC.hvp(asm, v)
 end
 
 function FES.initialize!(::QuasiStaticObjective, u, p)
@@ -61,14 +61,14 @@ function FES.initialize!(::QuasiStaticObjective, u, p)
 end
 
 function FES.mass_matrix(o::QuasiStaticObjective, u, p)
-    assemble_mass!(assembler(o), mass!, u, p)
+    FEC.assemble_mass!(assembler(o), mass!, u, p)
     M = FiniteElementContainers.mass(assembler(o))
     return M |> Symmetric
 end
 
 # NOTE I think this assumes o.external_force is already populated
 function FES.value(o::QuasiStaticObjective, U, p)
-    assemble_scalar!(assembler(o), energy, U, p)
+    FEC.assemble_scalar!(assembler(o), energy, U, p)
     o.internal_energy = reduce(+, assembler(o).scalar_quadrature_storage)
     # TODO need an actual neumann energy method in FEContainers
     # fill!(o.external_energy, dot(o.external_force, U))
@@ -80,11 +80,11 @@ function step!(solver, o::QuasiStaticObjective, u, p; verbose = true)
     FEC.update_time!(p)
     FEC.update_bc_values!(p, o.assembler)
     _step_begin_banner(o, p; verbose = verbose)
-    FES.solve!(solver, o, u, p)
+    solve!(solver, o, u, p)
 
     # update values at end of step
-    FES.gradient(o, u, p)
-    FES.value(o, u, p)
+    gradient(o, u, p)
+    value(o, u, p)
 
     # update old solution
     copyto!(o.solution_old, p.field)

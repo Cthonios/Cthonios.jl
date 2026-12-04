@@ -25,18 +25,18 @@ function postprocess!(
     for n in axes(nat_circ_freqs, 1)
         eig_vec_unknowns = objective.eigen_vecs[:, n]
         u_field = create_field(objective)
-        update_field_unknowns!(u_field, objective.assembler.dof, u)
-        update_field_dirichlet_bcs!(u_field, p.dirichlet_bcs)
+        FEC.update_field_unknowns!(u_field, objective.assembler.dof, u)
+        FEC.update_field_dirichlet_bcs!(u_field, p.dirichlet_bcs)
         unknown_dofs = objective.assembler.dof.unknown_dofs
         FEC.fec_foreach(eig_vec_unknowns) do dof
             u_field[unknown_dofs[dof]] += eig_vec_unknowns[dof]
         end
 
-        write_times(pp, n, nat_circ_freqs[n])
+        FEC.write_times(pp, n, nat_circ_freqs[n])
         if size(p.field, 1) == 2
-            write_field(pp, n, ("displ_x", "displ_y"), u_field)
+            FEC.write_field(pp, n, ("displ_x", "displ_y"), u_field)
         elseif size(p.field, 1) == 3
-            write_field(pp, n, ("displ_x", "displ_y", "displ_z"), u_field)
+            FEC.write_field(pp, n, ("displ_x", "displ_y", "displ_z"), u_field)
         end
     end
 end
@@ -48,7 +48,7 @@ function run!(
     verbose::Bool = true
 )
     pp = initialize_postprocessor(mesh, output_file, objective, output_settings)
-    FES.initialize!(objective, u, p)
+    initialize!(objective, u, p)
     step!(solver, objective, u, p; verbose = verbose)
     try
         postprocess!(pp, output_settings, 1, objective, u, p)
@@ -59,16 +59,16 @@ function run!(
 end
 
 function step!(solver, o::EigenObjective, u, p; verbose = false)
-    FES.solve!(solver, o, u, p)
+    solve!(solver, o, u, p)
     return nothing
 end
 
 function FES.hessian(o::EigenObjective, u, p)
-    assemble_stiffness!(assembler(o), stiffness!, u, p)
+    FEC.assemble_stiffness!(assembler(o), stiffness!, u, p)
     return stiffness(assembler(o))
 end
 
 function FES.mass_matrix(o::EigenObjective, u, p)
-    assemble_mass!(assembler(o), mass!, u, p)
+    FEC.assemble_mass!(assembler(o), mass!, u, p)
     return mass(assembler(o))
 end
