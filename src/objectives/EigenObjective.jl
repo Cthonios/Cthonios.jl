@@ -21,18 +21,32 @@ end
 function postprocess!(
     pp::PostProcessor, output_settings, n, objective::EigenObjective, u, p
 )
-    nat_circ_freqs = sqrt.(1 ./ objective.eigen_vals)
-    for n in axes(nat_circ_freqs, 1)
-        eig_vec_unknowns = objective.eigen_vecs[:, n]
-        u_field = create_field(objective)
-        FEC.update_field_unknowns!(u_field, objective.assembler.dof, u)
-        FEC.update_field_dirichlet_bcs!(u_field, p.dirichlet_bcs)
-        unknown_dofs = objective.assembler.dof.unknown_dofs
-        FEC.fec_foreach(eig_vec_unknowns) do dof
-            u_field[unknown_dofs[dof]] += eig_vec_unknowns[dof]
-        end
+    # nat_circ_freqs = sqrt.(1 ./ objective.eigen_vals)
+    # for n in axes(nat_circ_freqs, 1)
+    #     eig_vec_unknowns = objective.eigen_vecs[:, n]
+    #     u_field = create_field(objective)
+    #     FEC.update_field_unknowns!(u_field, objective.assembler.dof, u)
+    #     FEC.update_field_dirichlet_bcs!(u_field, p.dirichlet_bcs)
+    #     unknown_dofs = objective.assembler.dof.unknown_dofs
+    #     FEC.fec_foreach(eig_vec_unknowns) do dof
+    #         u_field[unknown_dofs[dof]] += eig_vec_unknowns[dof]
+    #     end
 
-        FEC.write_times(pp, n, nat_circ_freqs[n])
+    #     FEC.write_times(pp, n, nat_circ_freqs[n])
+    #     if size(p.field, 1) == 2
+    #         FEC.write_field(pp, n, ("displ_x", "displ_y"), u_field)
+    #     elseif size(p.field, 1) == 3
+    #         FEC.write_field(pp, n, ("displ_x", "displ_y", "displ_z"), u_field)
+    #     end
+    # end
+    for i in eachindex(objective.eigen_vals)
+        ω = sqrt(1 / objective.eigen_vals[i])
+
+        u_field = create_field(objective)
+        fill!(u_field, 0)
+        FEC.update_field_unknowns!(u_field, objective.assembler.dof, objective.eigen_vecs[:, i])
+
+        FEC.write_times(pp, i, ω / (2π))   # Hz, to match my tables
         if size(p.field, 1) == 2
             FEC.write_field(pp, n, ("displ_x", "displ_y"), u_field)
         elseif size(p.field, 1) == 3

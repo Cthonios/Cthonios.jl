@@ -3,6 +3,7 @@ module FiniteElementPhysicsKernels
 export setup_function
 export stable_time_step
 export HeatConduction
+export LinearSolidMechanics
 export SolidMechanics
 
 import FiniteElementContainers

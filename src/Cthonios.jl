@@ -39,6 +39,8 @@ export ImplicitDynamicsObjective
 export QuasiStaticObjective
 
 # physics
+export HeatConduction
+export LinearSolidMechanics
 export SolidMechanics
 
 # qois

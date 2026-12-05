@@ -4,7 +4,7 @@ version = "0.4.0"
 authors = ["Craig M. Hamel <cmhamel32@gmail.com> and contributors"]
 
 [workspace]
-projects = ["lib/ESP", "lib/FiniteElementPhysicsKernels", "lib/FiniteElementSolvers", "test"]
+projects = ["lib/FiniteElementPhysicsKernels", "lib/FiniteElementSolvers", "test"]
 
 [deps]
 ConstitutiveModels = "fc6ee7eb-129a-416f-804b-d7271ece6a3a"
@@ -13,6 +13,7 @@ FiniteElementContainers = "d08262e4-672f-4e7f-a976-f2cea5767631"
 FiniteElementPhysicsKernels = "fd8b7080-6849-4bc9-b17d-14b62305e3c8"
 FiniteElementSolvers = "86710a4e-e695-407e-9d77-ea455ae9312c"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+Gmsh = "705231aa-382f-11e9-3f0c-b7cb4346fdeb"
 KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
 Krylov = "ba0b0d4f-ebba-5204-a429-3ac8c609bfb7"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
@@ -38,6 +39,7 @@ FiniteElementContainers = "0.16"
 FiniteElementPhysicsKernels = "0.1"
 FiniteElementSolvers = "0.1"
 ForwardDiff = "1"
+Gmsh = "0.3.1"
 KernelAbstractions = "0.9"
 Krylov = "0.10.12"
 LinearAlgebra = "1"
