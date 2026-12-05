@@ -12,18 +12,6 @@ function SolidMechanics(formulation, model)
     )
 end
 
-function FiniteElementContainers.create_properties(physics::SolidMechanics, inputs)
-    return ConstitutiveModels.initialize_props(physics.constitutive_model, inputs)
-end
-
-function FiniteElementContainers.create_initial_state(physics::SolidMechanics)
-    return ConstitutiveModels.initialize_state(physics.constitutive_model)
-end
-
-function setup_function(fspace::FunctionSpace, ::SolidMechanics)
-    return VectorFunction(fspace, "displ")
-end
-
 @inline function FiniteElementContainers.energy(
     physics::SolidMechanics, interps, x_el, t, dt, u_el, u_el_old, state_old_q, state_new_q, props_el
 )
