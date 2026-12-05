@@ -13,24 +13,24 @@ function default_output_settings(::HeatConductionObjective)
     return OutputSettings(; displacement = false, temperature = true)
 end
 
-function gradient(o::HeatConductionObjective, u, p)
-    assemble_vector!(assembler(o), residual!, u, p)
-    return residual(assembler(o))
+function FES.gradient(o::HeatConductionObjective, u, p)
+    FEC.assemble_vector!(assembler(o), residual!, u, p)
+    return FEC.residual(assembler(o))
 end
 
-function hessian(o::HeatConductionObjective, u, p)
-    assemble_stiffness!(assembler(o), stiffness!, u, p)
-    return stiffness(assembler(o))
+function FES.hessian(o::HeatConductionObjective, u, p)
+    FEC.assemble_stiffness!(assembler(o), stiffness!, u, p)
+    return FEC.stiffness(assembler(o))
 end
 
-function initialize!(::HeatConductionObjective, u, p)
+function FES.initialize!(::HeatConductionObjective, u, p)
     return nothing
 end
 
 function postprocess!(pp::PostProcessor, output_settings, n, objective::HeatConductionObjective, u, p)
-    write_times(pp, n, FEC.current_time(p.times))
+    FEC.write_times(pp, n, FEC.current_time(p.times))
     if output_settings.temperature
-        write_field(pp, n, ("temperature",), p.field)
+        FEC.write_field(pp, n, ("temperature",), p.field)
     end
 end
 

@@ -13,7 +13,7 @@ function _create_properties(physics, props)
     props_new = Dict{String, Any}()
     for (key, val) in pairs(physics)
         key = string(key)
-        props_new[key] = FiniteElementContainers.create_properties(val, props[key])
+        props_new[key] = FEC.create_properties(val, props[key])
     end
     return props_new
 end

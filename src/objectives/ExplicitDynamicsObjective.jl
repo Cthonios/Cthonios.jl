@@ -53,7 +53,7 @@ function default_output_settings(::ExplicitDynamicsObjective)
     )
 end
 
-function initialize!(
+function FES.initialize!(
     o::ExplicitDynamicsObjective, u, p;
     CFL = nothing,
     displ_ics = nothing,
@@ -144,24 +144,24 @@ function step!(solver, o::ExplicitDynamicsObjective, u, p; verbose = true)
     _step_log(o, p)
 end
 
-function gradient(o::ExplicitDynamicsObjective, u, p)
+function FES.gradient(o::ExplicitDynamicsObjective, u, p)
     # o.inertial_force .= lumped_mass .* o.a
-    assemble_vector!(assembler(o), residual!, u, p)
+    FEC.assemble_vector!(assembler(o), residual!, u, p)
     # o.internal_force .= assembler(o).residual_storage
-    assemble_vector_neumann_bc!(assembler(o), u, p)
-    assemble_vector_source!(assembler(o), u, p)
+    FEC.assemble_vector_neumann_bc!(assembler(o), u, p)
+    FEC.assemble_vector_source!(assembler(o), u, p)
     # o.external_force .= assembler(o).residual_storage .- o.internal_force
-    return residual(assembler(o))
+    return FEC.residual(assembler(o))
 end
 
-function lumped_mass(o::ExplicitDynamicsObjective, u, p)
+function FES.lumped_mass(o::ExplicitDynamicsObjective, u, p)
     return o.lumped_mass
 end
 
-function value(o::ExplicitDynamicsObjective, u, p)
+function FES.value(o::ExplicitDynamicsObjective, u, p)
     # TODO external energy
     o.external_energy = zero(o.external_energy)
-    assemble_scalar!(assembler(o), energy, u, p)
+    FEC.assemble_scalar!(assembler(o), energy, u, p)
     o.internal_energy = sum(assembler(o).scalar_quadrature_storage)
     map!((m, v) -> m * v * v, o.value_scratch, o.lumped_mass, o.v)
     o.kinetic_energy = reduce(+, o.value_scratch)

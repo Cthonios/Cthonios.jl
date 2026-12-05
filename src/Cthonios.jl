@@ -1,6 +1,6 @@
 module Cthonios
 
-# Re-exports
+# Re-exports from FiniteElementContainers
 export DirichletBC
 export InitialCondition
 export NeumannBC
@@ -9,31 +9,13 @@ export ThreeDimensional
 export TimerOutput
 export TimeStepper
 export UnstructuredMesh
+export create_unknowns
 export energy
 export residual
 export stiffness
 export @SVector
 
-# Cthonios exports
-export ContactPair
-
-# objectives
-export EigenObjective
-export ExplicitDynamicsObjective
-export ImplicitDynamicsObjective
-export QuasiStaticObjective
-
-# physics
-export SolidMechanics
-
-# qois
-export ScalarQOIExtractor
-
-# sims
-export SingleDomainSimulation
-
-# solver stuff
-# export AMGPreconditioner
+# re-exports from FiniteElementSolvers
 export CholeskyPreconditioner
 export EigenSolver
 export ExplicitSolver
@@ -45,29 +27,76 @@ export NoPreconditioner
 export NoPredictor
 export TangentPredictor
 export TrustRegionSolver
-export create_unknowns
-export evolve!
+export initialize!
+
+# Cthonios exports
+export ContactPair
+
+# objectives
+export EigenObjective
+export ExplicitDynamicsObjective
+export ImplicitDynamicsObjective
+export QuasiStaticObjective
+
+# physics
+export HeatConduction
+export LinearSolidMechanics
+export SolidMechanics
+
+# qois
+export ScalarQOIExtractor
+
+# sims
+export SingleDomainSimulation
+# export evolve!
 
 import FiniteElementContainers as FEC
-import FiniteElementContainers: AbstractField, BCBookKeeping
+import FiniteElementContainers: 
+    AbstractField,
+    BCBookKeeping,
+    DofManager,
+    FunctionSpace,
+    H1Field,
+    InitialCondition,
+    DirichletBC,
+    L2Field,
+    NeumannBC,
+    PlaneStrain,
+    PostProcessor,
+    ScalarFunction,
+    SparseMatrixAssembler,
+    ThreeDimensional,
+    TimeStepper,
+    UnstructuredMesh,
+    VectorFunction,
+    create_field,
+    create_parameters,
+    create_unknowns,
+    energy,
+    mass,
+    mass!,
+    mass_action,
+    residual,
+    residual!,
+    stiffness,
+    stiffness!,
+    stiffness_action!
+import FiniteElementSolvers as FES
+import ForwardDiff
 import KernelAbstractions as KA
 import KernelAbstractions: CPU
-# using AlgebraicMultigrid
-using Arpack
-using ConstitutiveModels
+import Tensors: SymmetricTensor, Tensor, symmetric
+# using ConstitutiveModels
 using DocStringExtensions
-using FiniteElementContainers
 using FiniteElementPhysicsKernels
-using ForwardDiff
+using FiniteElementSolvers
+using Gmsh
 using Krylov
-using LimitedLDLFactorizations
 using LinearAlgebra
 using Printf
 using ReferenceFiniteElements
-using SparseArrays
 using StaticArrays
 using StructArrays
-using Tensors
 using TimerOutputs
 
 include("contact/Contact.jl")
@@ -75,6 +104,5 @@ include("objectives/Objectives.jl")
 include("Physics.jl")
 include("QOIExtractors.jl")
 include("Simulations.jl")
-include("solvers/Solvers.jl")
 
 end # module

@@ -37,7 +37,7 @@ function solve!(solver::NewtonSolver, objective, u, p, P)
 
         # K = hessian(objective_cache, u, p)
         # dUu = -K \ R
-        Δu = Cthonios.solve!(solver.linear_solver, objective, u, p, P)
+        Δu = solve!(solver.linear_solver, objective, u, p, P)
         norm_du = norm(Δu)
         # @show norm(R) norm(R) / res_norm0 norm(dUu) 
         # copyto!(solver.solution, -K \ R)

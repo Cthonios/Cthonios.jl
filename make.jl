@@ -12,8 +12,8 @@ rm(build_path; force = true, recursive = true)
 img = ImageRecipe(
     output_type    = "--output-exe",
     file           = "$src_path/apps/analyze/src/CthoniosAnalyze.jl",
-    # trim_mode      = "safe",
-    trim_mode      = "no",
+    trim_mode      = "safe",
+    # trim_mode      = "no",
     add_ccallables = false,
     verbose        = false,
 )

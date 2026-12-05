@@ -10,20 +10,28 @@ mesh_file = Base.source_dir() * "/mesh.g"
 output_file = splitext(mesh_file)[1] * "-output.exo"
 
 #md # # Times
-times = TimeStepper(0., 1., 80)
+times = TimeStepper(0., 1., 30)
 
 #md # # Physics
 physics = (;
-    block_1 = SolidMechanics(
-        ThreeDimensional(), NeoHookean()
+    block_1 = LinearSolidMechanics(
+        # ThreeDimensional(), Hyperelastic(NeoHookean())
+        ThreeDimensional(), LinearElastic()
     )
 )
-props = (;
-    block_1 = Dict{String, Any}(
-      "density"       => 1.,
-      "bulk modulus"  => 10.0,
-      "shear modulus" => 1.0
-    )
+# props = (;
+#     block_1 = Dict{String, Any}(
+#       "density"       => 1.,
+#       "bulk modulus"  => 10.0,
+#       "shear modulus" => 1.0
+#     )
+# )
+props = Dict(
+  "block_1" => Dict{String, Any}(
+    "density"       => 1.,
+    "bulk modulus"  => 10.0,
+    "shear modulus" => 1.0
+  )
 )
 
 #md # # Functions for BCs
@@ -58,12 +66,13 @@ objective = Cthonios.get_objective(sim)
 u, p = Cthonios.get_unknowns_and_parameters(sim)
 
 #md # # qoi extractor example
-qoi = ScalarQOIExtractor(objective, energy, +, :scalar_material)
+# qoi = ScalarQOIExtractor(objective, energy, +, :scalar_material)
 
 #md # # solver setup
 timer = TimerOutput()
 preconditioner = CholeskyPreconditioner(objective, u, p, timer)
-predictor = TangentPredictor(objective, u, p, Val{:gmres}(), timer)
+# predictor = TangentPredictor(objective, u, p, Val{:gmres}(), timer)
+predictor = NoPredictor(objective, u, p)
 nonlinear_solver = TrustRegionSolver(objective, u, p, timer; max_trust_iters = 500)
 solver = ImplicitSolver(nonlinear_solver, preconditioner, predictor; timer = timer)
 

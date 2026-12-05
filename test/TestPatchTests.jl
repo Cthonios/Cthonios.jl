@@ -57,13 +57,13 @@ function linear_patch_test_dirichlet(mesh_file, q_degree)
 
     timer = TimerOutput()
     preconditioner = NoPreconditioner(sim.objective, sim.u, sim.p)
-    solver = Cthonios.NewtonSolver(sim.objective, sim.u, sim.p, timer)
+    solver = FES.NewtonSolver(sim.objective, sim.u, sim.p, timer)
 
     Uu = create_unknowns(sim.objective)
     FiniteElementContainers.extract_field_unknowns!(Uu, sim.objective.assembler.dof, U)
-    Cthonios.solve!(solver, sim.objective, Uu, sim.p, preconditioner)
+    FES.solve!(solver, sim.objective, Uu, sim.p, preconditioner)
 
-    grad = Cthonios.gradient(sim.objective, Uu, sim.p)
+    grad = FES.gradient(sim.objective, Uu, sim.p)
     @test isapprox(norm(grad), zero(eltype(grad)), atol=1e-12)
 
     for e in axes(conns, 2)

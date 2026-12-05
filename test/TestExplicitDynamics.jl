@@ -46,7 +46,7 @@ function test_explicit_dynamics()
     vel_ics = InitialConditions(mesh, sim.objective.assembler.dof, vel_ics)
     # small hack above we should removes
 
-    solver = Cthonios.ExplicitSolver(objective, u, p)
+    solver = FES.ExplicitSolver(objective, u, p)
     Cthonios.run!(
         solver, objective, u, p, mesh, "test-explicit.exo";
         initialize_settings = (; 

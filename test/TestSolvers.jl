@@ -34,11 +34,11 @@ abstract type TestObjective <: Cthonios.AbstractObjective{Float64, Vector{Float6
 struct MyDummyObjective2 <: TestObjective
 end
 
-function Cthonios.gradient(::MyDummyObjective2, x, p)
+function FES.gradient(::MyDummyObjective2, x, p)
     return [x[1]^2 + x[2]^2 - 4, x[1] - x[2]]
 end
 
-function Cthonios.hessian(::MyDummyObjective2, x, p)
+function FES.hessian(::MyDummyObjective2, x, p)
     return [
         2x[1] 2x[2];
         1. -1.
@@ -51,8 +51,8 @@ function test_newton_solver_func_2()
     p = nothing
     timer = TimerOutput()
     P = LUPreconditioner(objective, x, p)
-    solver = Cthonios.NewtonSolver(objective, x, p, timer)
-    Cthonios.solve!(solver, objective, x, p, P)
+    solver = FES.NewtonSolver(objective, x, p, timer)
+    FES.solve!(solver, objective, x, p, P)
     @test x[1] ≈ sqrt(2)
     @test x[2] ≈ sqrt(2)
 end
@@ -67,7 +67,7 @@ end
 struct MyDummyObjective3 <: TestObjective
 end
 
-function Cthonios.value(::MyDummyObjective3, x, p)
+function FES.value(::MyDummyObjective3, x, p)
     p = 1.
     return x[1] * (x[1] + 1) + 
            0.3 * x[2] * (x[2] - 0.2) + 
@@ -78,16 +78,16 @@ function Cthonios.value(::MyDummyObjective3, x, p)
 
 end
 
-function Cthonios.gradient(o::MyDummyObjective3, x, p)
-    return ForwardDiff.gradient(z -> Cthonios.value(o, z, p), x)
+function FES.gradient(o::MyDummyObjective3, x, p)
+    return ForwardDiff.gradient(z -> FES.value(o, z, p), x)
 end
 
-function Cthonios.hessian(o::MyDummyObjective3, x, p)
-    return ForwardDiff.hessian(z -> Cthonios.value(o, z, p), x)
+function FES.hessian(o::MyDummyObjective3, x, p)
+    return ForwardDiff.hessian(z -> FES.value(o, z, p), x)
 end
 
-function Cthonios.hvp(o::MyDummyObjective3, x, v, p)
-    return Cthonios.hessian(o, x, p) * v
+function FES.hvp(o::MyDummyObjective3, x, v, p)
+    return FES.hessian(o, x, p) * v
 end
 
 function FiniteElementContainers.create_unknowns(::MyDummyObjective3)
@@ -103,8 +103,8 @@ function test_trust_region_solver(verbose)
         objective, x, p;
         verbose=verbose
     )
-    Cthonios.solve!(solver, objective, x, p, preconditioner)
-    g = Cthonios.gradient(objective, x, p)
+    FES.solve!(solver, objective, x, p, preconditioner)
+    g = FES.gradient(objective, x, p)
     @test isapprox(norm(g), 0.; rtol=1.e7)
 end
 

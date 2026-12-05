@@ -79,7 +79,7 @@ function value!(val, scratch, qoi::ScalarQOIExtractor{SCM_QOI}, o, u, p)
     return nothing
 end
 
-function value(qoi::ScalarQOIExtractor, o, u, p)
+function FES.value(qoi::ScalarQOIExtractor, o, u, p)
     val = zeros(1)
     scratch = create_scratch(qoi, o)
     value!(val, scratch, qoi, o, u, p)

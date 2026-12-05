@@ -50,7 +50,7 @@ function test_implicit_dynamics()
     timer = TimerOutput()
     preconditioner = NoPreconditioner(objective, u, p)
     predictor = NoPredictor(objective, u, p)
-    nonlinear_solver = Cthonios.NewtonSolver(objective, u, p, timer)
+    nonlinear_solver = FES.NewtonSolver(objective, u, p, timer)
     solver = ImplicitSolver(nonlinear_solver, preconditioner, predictor)
     Cthonios.run!(
         solver, objective, u, p, mesh, "test-implicit-dynamics.exo";
