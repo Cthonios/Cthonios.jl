@@ -50,6 +50,7 @@ export ScalarQOIExtractor
 export SingleDomainSimulation
 # export evolve!
 
+import ContactMechanics: ContactPair
 import FiniteElementContainers as FEC
 import FiniteElementContainers: 
     AbstractField,
@@ -99,7 +100,7 @@ using StaticArrays
 using StructArrays
 using TimerOutputs
 
-include("contact/Contact.jl")
+# include("contact/Contact.jl")
 include("objectives/Objectives.jl")
 include("Physics.jl")
 include("QOIExtractors.jl")
