@@ -9,7 +9,7 @@
 #         side_b[2, a] == side_b[2, b]
 # end
 
-# # only works for linear edge elements
+# only works for linear edge elements
 # function _edges_are_adjacent_non_pacman(cache, X, a, b)
 #     side_a = cache.side_a.side_nodes
 #     side_b = cache.side_b.side_nodes

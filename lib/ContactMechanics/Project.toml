@@ -1,0 +1,14 @@
+name = "ContactMechanics"
+uuid = "b3b8efc9-25fe-4c3e-a950-40592d845a31"
+version = "0.1.0"
+authors = ["Craig M. Hamel <cmhamel32@gmail.com>"]
+
+[deps]
+FiniteElementContainers = "d08262e4-672f-4e7f-a976-f2cea5767631"
+ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
+
+[compat]
+FiniteElementContainers = "0.16.0"
+ForwardDiff = "1.5.0"
+StaticArrays = "1.9.26"

@@ -4,9 +4,11 @@ version = "0.4.1"
 authors = ["Craig M. Hamel <cmhamel32@gmail.com> and contributors"]
 
 [workspace]
-projects = ["lib/FiniteElementPhysicsKernels", "lib/FiniteElementSolvers", "test"]
+projects = ["lib/ContactMechanics", "lib/FiniteElementPhysicsKernels", "lib/FiniteElementSolvers", "test"]
 
 [deps]
+ConstitutiveModels = "fc6ee7eb-129a-416f-804b-d7271ece6a3a"
+ContactMechanics = "b3b8efc9-25fe-4c3e-a950-40592d845a31"
 DocStringExtensions = "ffbed154-4ef7-542d-bbb7-c09d3a79fcae"
 FiniteElementContainers = "d08262e4-672f-4e7f-a976-f2cea5767631"
 FiniteElementPhysicsKernels = "fd8b7080-6849-4bc9-b17d-14b62305e3c8"
@@ -24,11 +26,14 @@ Tensors = "48a634ad-e948-5137-8d70-aa71f2a747f4"
 TimerOutputs = "a759f4b9-e2f1-59dc-863e-4aeb61b1ea8f"
 
 [sources]
+ContactMechanics = {path = "lib/ContactMechanics"}
 FiniteElementPhysicsKernels = {path = "lib/FiniteElementPhysicsKernels"}
 FiniteElementSolvers = {path = "lib/FiniteElementSolvers"}
 
 [compat]
 Aqua = "0.8"
+ConstitutiveModels = "0.4.4"
+ContactMechanics = "0.1"
 Distributions = "0.25"
 DocStringExtensions = "0.9"
 FiniteElementContainers = "0.16"

@@ -46,9 +46,9 @@ function solve!(solver::EigenSolver, objective, u, p)
     ν, V = ν[order], V[:, order]
 
     # mass normalize: v' M v = 1
-    for v in eachcol(V)
-        v ./= sqrt(dot(v, M * v))
-    end
+    # for v in eachcol(V)
+    #     v ./= sqrt(dot(v, M * v))
+    # end
 
     objective.eigen_vals = ν
     objective.eigen_vecs = V

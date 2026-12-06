@@ -86,7 +86,7 @@ import ForwardDiff
 import KernelAbstractions as KA
 import KernelAbstractions: CPU
 import Tensors: SymmetricTensor, Tensor, symmetric
-# using ConstitutiveModels
+using ContactMechanics
 using DocStringExtensions
 using FiniteElementPhysicsKernels
 using FiniteElementSolvers

@@ -53,7 +53,7 @@ u, p = Cthonios.get_unknowns_and_parameters(sim)
 
 # solver setup
 timer = TimerOutput()
-solver = EigenSolver(objective, u, p, 20)
+solver = EigenSolver(objective, u, p, 100)
 
 Cthonios.run!(solver, objective, u, p, sim.mesh, "output.exo")
 
