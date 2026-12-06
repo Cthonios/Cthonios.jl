@@ -1,76 +1,65 @@
-function _compute_normal(edge_coords)
-    RT = eltype(edge_coords)
-    tangent = SVector{2, RT}(
-        edge_coords[1, 2] - edge_coords[1, 1],
-        edge_coords[2, 2] - edge_coords[2, 1]
-    )
-    normal = SVector{2, eltype(edge_coords)}(tangent[2], -tangent[1])
-    return normal / norm(normal)
+# Closest point projection of a point x onto a facet with nodal coordinates X,
+#
+#   ξ* = argmin_{ξ ∈ domain} ½ |x(ξ) - x|²
+#
+# Gradient   r = Jᵀ d,                      d = x(ξ) - x
+# Hessian    H = JᵀJ + Σ_k d ⋅ ∂²x/∂ξ_i∂ξ_j
+#
+# Facet boundaries are handled with a projected Newton method: constraints of
+# the reference domain that are active (on the boundary with the descent
+# direction pointing out) are removed from the step through the orthonormal
+# basis B of the free subspace.
+
+@inline function _cpp_gradient_and_hessian(
+    basis::SurfaceBasis{PD}, X, x, ξ
+) where PD
+    x_ξ, J, K = surface_geometry(basis, X, ξ)
+    d = x_ξ - x
+    r = J' * d
+    Kd = K' * d # PD^2 vector of d ⋅ ∂²x/∂ξ_i∂ξ_j
+    H = J' * J + SMatrix{PD, PD, eltype(Kd), PD * PD}(Kd.data)
+    return r, H, J
 end
 
-function _cpp_line(edge, p)
-    # @show edge
-    a = edge[SVector{2, Int}(1, 2)]
-    b = edge[SVector{2, Int}(3, 4)]
-    v = b - a
-    t = -dot(v, a - p) / dot(v, v)
+@inline _is_spd(H::SMatrix{1, 1}) = H[1, 1] > 0
+@inline _is_spd(H::SMatrix{2, 2}) = H[1, 1] > 0 && H[1, 1] * H[2, 2] - H[1, 2] * H[2, 1] > 0
 
-    if t < 0.
-        t = 0
-    elseif t > 1.
-        t = 1.
-    end
-
-    return (1. - t) * a + t * b, t
+# Newton step restricted to the free subspace spanned by the columns of B
+@inline function _reduced_step(H::SMatrix{PD, PD}, r::SVector{PD}, B::SMatrix{PD, PD}) where PD
+    BtB = B' * B
+    Hr = B' * H * B + (one(BtB) - BtB)
+    return B * (Hr \ (B' * r))
 end
 
-function _cpp_distance(edge, p)
-    normal = _compute_normal(edge)
-    cpp_pt, t = _cpp_line(edge, p)
-    d = dot(normal, p - cpp_pt)
-    sgn = sign(d)
-
-    if sgn == 0.0
-        sgn = 1.
-    elseif sgn == -0.0
-        sgn = 1.
-    end
-
-    if t < 0.
-        temp = edge[SVector{2, Int}(1, 2)]
-        d = sgn * sqrt(dot(temp - p))
-    elseif t > 1.
-        temp = edge[SVector{2, Int}(3, 4)]
-        d = sgn * sqrt(dot(temp - p))
-    end
-
-    return d
-end
-
-function _compute_closest_distance_to_each_side(
-    contact_caches, X, U
-)
-    # loop over contact pairs
-    cpps = Float64[]
-    for cpair in values(contact_caches)
-        # loop over interactions in current contact pair
-        for n in axes(cpair.interactions, 2)
-            side = cpair.side_b.sides[n]
-            X_I = facet_coordinates(cpair.side_b, X, U, n)
-            # loop over quadrature points
-            cpp = 1e64 # some really big number
-            for q in 1:num_quadrature_points(cpair.side_b.ref_fe)
-                X_Q = facet_quadrature_point_coordinates(cpair.side_b, X_I, q, side)
-                # loop over neighbors in interaction list
-                for m in axes(cpair.interactions, 1)
-                    X_M = facet_coordinates(cpair.side_a, X, U, cpair.interactions[m, n])
-                    cpp = min(cpp, _cpp_distance(X_M, X_Q))
-                end
-                # display(X_Q)
-            end
-            # @show cpp
-            push!(cpps, cpp)
+"""
+$(TYPEDSIGNATURES)
+Closest point projection of the point `x` onto the facet with nodal
+coordinates `X` (`ND x NN`). Returns the reference coordinates `ξ` of the
+closest point and the basis `B` of the free reference directions there (the
+identity in the interior of the facet, smaller on its boundary).
+"""
+@inline function closest_point_projection(
+    basis::SurfaceBasis{PD}, X::SMatrix, x::SVector;
+    max_iters::Int = 25, tol::Float64 = 1.e-13
+) where PD
+    dom = domain(basis)
+    ξ = centroid(dom)
+    for _ in 1:max_iters
+        r, H, J = _cpp_gradient_and_hessian(basis, X, x, ξ)
+        B = free_subspace(dom, ξ, r)
+        H_red = B' * H * B + (one(H) - B' * B)
+        # fall back to Gauss-Newton far from the solution where the full
+        # Hessian of the distance may be indefinite
+        H = ifelse(_is_spd(H_red), H, J' * J)
+        δ = _reduced_step(H, r, B)
+        ξ_new = project_to_domain(dom, ξ - δ)
+        step = norm(ξ_new - ξ)
+        ξ = ξ_new
+        if step < tol
+            break
         end
     end
-    cpps
+    r, _, _ = _cpp_gradient_and_hessian(basis, X, x, ξ)
+    B = free_subspace(dom, ξ, r)
+    return ξ, B
 end

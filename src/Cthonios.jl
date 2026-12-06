@@ -29,10 +29,12 @@ export TangentPredictor
 export TrustRegionSolver
 export initialize!
 
-# Cthonios exports
+# re-exports from ContactMechanics
 export ContactPair
+export PenaltyContact
 
 # objectives
+export ContactObjective
 export EigenObjective
 export ExplicitDynamicsObjective
 export ImplicitDynamicsObjective
@@ -96,6 +98,7 @@ using Krylov
 using LinearAlgebra
 using Printf
 using ReferenceFiniteElements
+using SparseArrays
 using StaticArrays
 using StructArrays
 using TimerOutputs

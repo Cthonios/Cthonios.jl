@@ -50,11 +50,24 @@ function SingleDomainSimulation(
     dirichlet_bcs::Vector{<:DirichletBC} = DirichletBC[],
     neumann_bcs::Vector{<:NeumannBC} = NeumannBC[],
     contact_pairs::Vector{<:ContactPair} = ContactPair[],
+    contact_formulation::Union{Nothing, AbstractContactFormulation} = nothing,
+    contact_settings::NamedTuple = (;),
     use_inplace_methods::Bool = true
 )
     mesh = UnstructuredMesh(mesh_file)
     assembler = setup_assembler(objective_type, mesh)
     objective = objective_type(assembler)
+    if !isempty(contact_pairs)
+        if contact_formulation === nothing
+            throw(ArgumentError(
+                "contact_pairs were given without a contact_formulation, e.g. PenaltyContact(κ)"
+            ))
+        end
+        objective = ContactObjective(
+            objective, mesh, contact_pairs, contact_formulation;
+            contact_settings...
+        )
+    end
     properties = _create_properties(physics, properties)
     p = create_parameters(
         mesh,

@@ -1,216 +1,129 @@
+"""
+$(TYPEDEF)
+A contact surface: a set of facets (edges in 2D, faces in 3D) of one element
+type, the static basis used to interpolate them and a quadrature rule.
+
+$(TYPEDFIELDS)
+"""
 struct ContactSurface{
-    IT <: Integer,
-    IM <: AbstractMatrix{IT},
-    IV <: AbstractVector{IT},
-    RefFe <: ReferenceFE
+    B <: SurfaceBasis,
+    Q <: SurfaceQuadrature,
+    IM <: AbstractMatrix{<:Integer}
 }
-    ref_fe::RefFe
-    side_nodes::IM
-    sides::IV
+    "static interpolation of a facet"
+    basis::B
+    "quadrature rule used when this surface is the secondary (integrated) side"
+    quadrature::Q
+    "node ids of each facet, `num_nodes_per_facet x num_facets`, in the surface element's node order"
+    facets::IM
 end
 
-function ContactSurface(mesh, dof, var_name, sset_name::Symbol, q_order::Int)
-    bk = BCBookKeeping(mesh, dof, var_name; sset_name=sset_name)
+"""
+$(TYPEDSIGNATURES)
+Contact surface from a surface element type and a facet connectivity matrix
+(`num_nodes_per_facet x num_facets`). Facet nodes must be ordered such that the
+facet normal (see [`normal_and_measure`](@ref)) points out of the body, which
+is the Exodus side ordering.
 
-    # ensure there's only one block in each surface
-    # and that the element types are equivalent
-    @assert length(unique(bk.blocks)) == 1
-
-    # grab the block to set up the reference FE
-    block = read_set(mesh.mesh_obj.mesh_obj, Block, bk.blocks[1])
-    ref_fe = ReferenceFE(block, q_order)
-
-    # reshape side nodes
-    nnps = num_vertices(surface_element(ref_fe.element))
-    side_nodes = reshape(bk.side_nodes, nnps, length(bk.sides))
-    sides = bk.sides
-    return ContactSurface(ref_fe, side_nodes, sides)
-end
-
-function Base.show(io::IO, surf::ContactSurface; tab="")
-    println(io, "$(tab)ContactSurface:")
-    println(io, "$(tab)  Number of facets     = $(length(surf.sides))")
-    println(io, "$(tab)  Surface element type = $(surface_element(surf.ref_fe.element))")
-end
-
-# returns a matrix with all the nodal coordinates in the facet
-@inline function facet_coordinates(surf::ContactSurface, X, U, id::Int)
-    RT = eltype(X)
-    ND = size(X, 1)
-    NNPF = 2 # hardcoded for now TODO
-
-    coords = SMatrix{ND, NNPF, RT, ND * NNPF}(
-        @views X[:, surf.side_nodes[:, id]]
-    )
-    disps = SMatrix{ND, NNPF, RT, ND * NNPF}(
-        @views U[:, surf.side_nodes[:, id]]
-    )
-    return coords + disps
-end
-
-# returns a vector for a particular node's coordinates in the facet
-@inline function facet_coordinates(surf::ContactSurface, X, U, node::Int, facet::Int)
-    RT = eltype(X)
-    ND = size(X, 1)
-    NNPF = 2 # hardcoded for now TODO
-
-    coords = SVector{ND, RT}(
-        @views X[:, surf.side_nodes[node, facet]]
-    )
-    disps = SVector{ND, RT}(
-        @views U[:, surf.side_nodes[node, facet]]
-    )
-    return coords + disps
-end
-
-# returns flat things
-@inline function facet_field(surf::ContactSurface, X, id::Int)
-    RT = eltype(X)
-    ND = size(X, 1)
-    NNPF = 2 # hardcoded for now
-
-    # coords = SMatrix{ND, NNPF, RT, ND * NNPF}(
-    #     @views X[:, surf.side_nodes[:, id]]
-    # )
-    coords = SVector{ND * NNPF, RT}(
-        @views X[:, surf.side_nodes[:, id]]
-    )
-    return coords
-end
-
-@inline function facet_field(surf::ContactSurface, X, node::Int, facet::Int)
-    RT = eltype(X)
-    ND = size(X, 1)
-    NNPF = 2 # hardcoded for now
-
-    coords = SVector{ND, RT}(
-        @views X[:, surf.side_nodes[node, facet]]
-    )
-    return coords
-end
-
-# below X_f is an already calculated facet coordinate
-# using above
-@inline function facet_quadrature_point_coordinates(surf::ContactSurface, X_f, q::Int, side::Int)
-    interps = MappedSurfaceInterpolants(surf.ref_fe, X_f, q, side)
-    return interps.X_q
-end
-
-# only for edge
-# TODO dispatch on surface element
-# currently specialized to linear edge
-# case for when flat vecs come in, better for AD
-@inline function facet_normal(X_f::SVector{4, RT}) where RT <: Number
-    X_f = SMatrix{2, 2, RT, 4}(X_f.data)
-    return facet_normal(X_f)
-end
-
-@inline function facet_normal(X_f::SMatrix{2, 2, RT, 4}) where RT <: Number
-    tangent = SVector{2, RT}(
-        X_f[1, 2] - X_f[1, 1],
-        X_f[2, 2] - X_f[2, 1]
-    )
-    normal = SVector{2, RT}(tangent[2], -tangent[1])
-    return normal / norm(normal)
-end
-
-@inline function facet_normal_from_a(X_a, X_b)
-    return facet_normal(X_a)
-end
-
-@inline function facet_normal_from_b(X_a, X_b)
-    return -facet_normal(X_b)
-end
-
-function _compute_gap(edge_a, xi_a, edge_b, n)
-    # x_a = edge_a[SVector{2, Int}(1, 2)] * (1. - xi_a) + 
-    #       edge_a[SVector{2, Int}(3, 4)] * xi_a
-    x_a = edge_a[SVector{2, Int}(1, 2)] * (1. - xi_a) + 
-          edge_a[SVector{2, Int}(3, 4)] * xi_a
-    _, g_b = _compute_xi(x_a, edge_b, n)
-    return g_b
-end
-
-function _compute_xi(X_a, X_b, n)
-    # solve xa - xb(xi) + g * normal = 
-    # RT = eltype(X_b)
-    RT = promote_type(eltype(X_a), eltype(X_b), eltype(n))
-    # M = SMatrix{2, 2, RT, 4}(X_b[2], n[1], X_b[1], n[2])
-    # M = SMatrix{2, 2, RT, 4}(X_b[2], X_b[1], n[1], n[2])
-    # M = SMatrix{2,2,RT}(
-    #     (X_b[1] - X_b[2]), 
-    #     # n[1],
-    #     (X_b[3] - X_b[4]), 
-    #     # n[2]
-    #     n[1], n[2]
-    # )
-    M = SMatrix{2, 2, RT, 4}(
-        (X_b[1] - X_b[3]), 
-        # n[1],
-        (X_b[2] - X_b[4]), 
-        # (X_b[SVector{2, Int}(1, 2)] - X_b[SVector{2, Int}(3, 4)])...,
-        n[1], 
-        n[2]
-    )
-    # display(M)
-    detM = det(M)
-    if abs(detM) < 1.e-13 || dot(n, n) < 0.9
-        M = SMatrix{2, 2, RT, 4}(1., 0., 0., 1.)
+`q_degree` is the Gauss-Legendre degree of the quadrature rule on each facet.
+"""
+function ContactSurface(
+    surface_element::ReferenceFiniteElements.AbstractElementType,
+    facets::AbstractMatrix{<:Integer};
+    q_degree::Int = polynomial_degree(surface_element) + 1
+)
+    basis = SurfaceBasis(surface_element)
+    if size(facets, 1) != num_surface_nodes(basis)
+        throw(DimensionMismatch(
+            "Facets have $(size(facets, 1)) nodes but $surface_element has $(num_surface_nodes(basis))"
+        ))
     end
-
-    r = X_b[SVector{2, Int}(1, 2)] - X_a
-    # display(r)
-    xig = M \ r
-    return xig[1], xig[2]
+    quadrature = SurfaceQuadrature(surface_element, q_degree)
+    return ContactSurface(basis, quadrature, convert(Matrix{Int}, facets))
 end
 
-function _smooth_linear(xi, l)
-    if xi < l
-        temp = 0.5 * xi * xi / l
-    else
-        if xi > 1. - l
-            temp = 1.0 - l - 0.5 * (1.0 - xi) * (1.0 - xi) / l
-        else
-            temp = xi - 0.5 * l
+function _sideset_block(mesh, sset_name::String)
+    elems = mesh.sideset_elems[sset_name]
+    blocks = String[]
+    for name in block_names(mesh)
+        if any(in(Set(mesh.element_id_maps[name])), elems)
+            push!(blocks, name)
         end
     end
-
-    return temp / (1. - l)
+    if length(blocks) != 1
+        throw(ArgumentError(
+            "Contact sideset $sset_name must lie in exactly one element block, found $(blocks)"
+        ))
+    end
+    return blocks[1]
 end
 
-# TODO need to specialize on element type
-function intersection(
-    X_a, X_b, n, rel_smoothing_size
+"""
+$(TYPEDSIGNATURES)
+Contact surface from the sideset `sset_name` of an `UnstructuredMesh`. The
+facet element type is the boundary element of the volume element of the block
+the sideset lives on; `interp_type` and `p_degree` are interpreted as in
+`FiniteElementContainers.FunctionSpace`.
+"""
+function ContactSurface(
+    mesh, sset_name::Union{String, Symbol};
+    interp_type = Lagrange,
+    p_degree::Union{Nothing, Int} = nothing,
+    q_degree::Union{Nothing, Int} = nothing
 )
-    # display(X_a)
-    # display(X_b)
-    # display(n)
-    RT = promote_type(eltype(X_a), eltype(X_b), eltype(n))
-    xi_g_b_right = _compute_xi(X_a[SVector{2, Int}(1, 2)], X_b, n)
-    xi_g_a_right = _compute_xi(X_b[SVector{2, Int}(3, 4)], X_a, -n)
-    xi_g_b_left = _compute_xi(X_a[SVector{2, Int}(3, 4)], X_b, n)
-    xi_g_a_left = _compute_xi(X_b[SVector{2, Int}(1, 2)], X_a, -n)
+    sset_name = String(sset_name)
+    block = _sideset_block(mesh, sset_name)
+    elem_name = uppercase(mesh.element_types[block])
+    elem_type = FiniteElementContainers.elem_type_map[elem_name]
+    p = p_degree === nothing ? FiniteElementContainers._default_p[elem_name] : p_degree
+    interp = FiniteElementContainers._block_interp_type(elem_name, interp_type)
+    volume_element = elem_type{interp, p}()
+    surface_element = boundary_element(volume_element, 1)
 
-    xi_g_b_right_inside = xi_g_b_right[1] <= 1.
-    xi_g_b_left_inside = xi_g_b_left[1] >= 0.
+    n_sides = length(mesh.sideset_sides[sset_name])
+    side_nodes = mesh.sideset_side_nodes[sset_name]
+    facets = reshape(collect(side_nodes), length(side_nodes) ÷ max(n_sides, 1), n_sides)
 
-    if xi_g_b_right_inside
-        temp_1 = 0.0
-    else
-        temp_1 = xi_g_a_right[1]
+    if q_degree === nothing
+        q_degree = polynomial_degree(surface_element) + 1
     end
+    return ContactSurface(surface_element, facets; q_degree = q_degree)
+end
 
-    if xi_g_b_left_inside
-        temp_2 = 1.
-    else
-        temp_2 = xi_g_a_left[1]
-    end
+num_facets(surf::ContactSurface) = size(surf.facets, 2)
+num_nodes_per_facet(surf::ContactSurface) = size(surf.facets, 1)
+num_quadrature_points(surf::ContactSurface) = num_quadrature_points(surf.quadrature)
+spatial_dimension(surf::ContactSurface) = spatial_dimension(surf.basis)
 
-    xi_minmax_in_a = SVector{2, RT}(temp_1, temp_2)
-    xi_minmax_in_a = map(x -> max(0., min(1., x)), xi_minmax_in_a)
-    xi_minmax_in_a = _smooth_linear.(xi_minmax_in_a, (rel_smoothing_size,))
+function Base.show(io::IO, surf::ContactSurface; tab = "")
+    println(io, "$(tab)ContactSurface:")
+    println(io, "$(tab)  Number of facets             = $(num_facets(surf))")
+    println(io, "$(tab)  Nodes per facet              = $(num_nodes_per_facet(surf))")
+    println(io, "$(tab)  Quadrature points per facet  = $(num_quadrature_points(surf))")
+    println(io, "$(tab)  Reference domain             = $(typeof(surf.basis.domain))")
+end
 
-    gaps_a = map(x -> _compute_gap(X_a, x, X_b, n), xi_minmax_in_a)
+Adapt.@adapt_structure ContactSurface
 
-    return xi_minmax_in_a, gaps_a
+# nodal coordinates (X + U) of facet f as a static ND x NN matrix
+@inline function facet_coordinates(
+    facets, X, U, f, ::Val{ND}, ::Val{NN}
+) where {ND, NN}
+    return SMatrix{ND, NN, eltype(X), ND * NN}(ntuple(i -> begin
+        d = (i - 1) % ND + 1
+        n = facets[(i - 1) ÷ ND + 1, f]
+        k = (n - 1) * ND + d
+        X[k] + U[k]
+    end, Val(ND * NN)))
+end
+
+"""
+$(TYPEDSIGNATURES)
+Current coordinates of the nodes of facet `f` as an `ND x NN` static matrix.
+`X` and `U` are nodal fields (matrices `ND x num_nodes` or `H1Field`s).
+"""
+function facet_coordinates(surf::ContactSurface, X, U, f::Integer)
+    ND = spatial_dimension(surf)
+    NN = num_surface_nodes(surf.basis)
+    return facet_coordinates(surf.facets, _flat(X), _flat(U), f, Val(ND), Val(NN))
 end

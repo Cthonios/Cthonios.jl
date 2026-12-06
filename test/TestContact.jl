@@ -1,315 +1,448 @@
-using Exodus
+import Cthonios.ContactMechanics as CM
+using FiniteElementContainers
+using LinearAlgebra
+using Random
 using ReferenceFiniteElements
+using StaticArrays
 using Test
 
-function single_quad_mesh_helper(mn)
-    coords = [
-        0. 1. 1. 0.;
-        0. 0. 1. 1.
-    ]
+###############################################################################
+# Helpers
+###############################################################################
+# node permutations that flip the orientation (normal) of a facet
+const _flip = Dict(
+    :edge2 => [2, 1],
+    :edge3 => [2, 1, 3],
+    :quad4 => [1, 4, 3, 2],
+    :quad9 => [1, 4, 3, 2, 8, 7, 6, 5, 9],
+    :tri3 => [1, 3, 2],
+    :tri6 => [1, 3, 2, 6, 5, 4]
+)
 
-    # define edges as pairs of node indices
-    edges_a = [
-        1 2;
-        2 3
-    ]
+const _surface_element = Dict(
+    :edge2 => Edge{Lagrange, 1}(),
+    :edge3 => Edge{Lagrange, 2}(),
+    :quad4 => Quad{Lagrange, 1}(),
+    :quad9 => Quad{Lagrange, 2}(),
+    :tri3 => Tri{Lagrange, 1}(),
+    :tri6 => Tri{Lagrange, 2}()
+)
 
-    edges_b = [
-        3 4;
-        4 1
-    ]
-
-    disp = zeros(2, 4)
-
-    ref_fe = ReferenceFE(Edge{Lagrange, 1}(), GaussLobattoLegendre(1))
-
-    side_a = Cthonios.ContactSurface(ref_fe, edges_a, ones(Int, 2))
-    side_b = Cthonios.ContactSurface(ref_fe, edges_b, ones(Int, 2))
-
-    pair = Cthonios.ContactPairCache(side_a, side_b; max_neighbors=mn)
-
-    return coords, pair
-end
-
-function two_block_tri3_mesh_helper(mn)
-    mesh_file = Base.source_dir() * "/two_block_tri3_mesh.exo"
-    mesh = UnstructuredMesh(mesh_file)
-    fspace = FunctionSpace(mesh, H1Field, Lagrange)
-    func = VectorFunction(fspace, :displ)
-    dof = DofManager(func; use_condensed=true)
-    pair = Cthonios.ContactPair("interface_top", "interface_bottom")
-    cache = Cthonios.ContactPairCache(mesh, dof, :displ, pair; max_neighbors=mn)
-    return mesh.nodal_coords, cache
-end
-
-function test_contact_pair_constructor()
-    pair = Cthonios.ContactPair("cs1", "cs2")
-    @test pair.side_a == :cs1
-    @test pair.side_b == :cs2
-end
-
-function test_contact_surface_constructor_and_show()
-    mesh_file = Base.source_dir() * "/two_block_tri3_mesh.exo"
-    mesh = UnstructuredMesh(mesh_file)
-    fspace = FunctionSpace(mesh, H1Field, Lagrange)
-    func = VectorFunction(fspace, :displ)
-    dof = DofManager(func; use_condensed=true)
-    surf = Cthonios.ContactSurface(mesh, dof, :displ, Symbol("interface_top"), 1)
-    @show surf
-    # TODO do some actual testing other than just constructors
-end
-
-function test_neareast_neighbor_search_single_quad()
-    X, pair = single_quad_mesh_helper(1)
-    U = zeros(size(X))
-    Cthonios.update_nearest_neighbors!(pair, X, U)
-    @test pair.interactions[1, 1] == 2
-    @test pair.interactions[1, 2] == 1
-
-    X, pair = single_quad_mesh_helper(2)
-    Cthonios.update_nearest_neighbors!(pair, X, U)
-    @test pair.interactions[1, 1] == 2
-    @test pair.interactions[2, 1] == 1
-    @test pair.interactions[1, 2] == 1
-    @test pair.interactions[2, 2] == 2
-end
-
-function test_neareast_neighbor_facet_field_single_quad()
-    X, pair = single_quad_mesh_helper(1)
-    U = zeros(size(X))
-
-    side_a = pair.side_a
-
-    # test getting coordinates and normal on surface
-    X_a = Cthonios.facet_field(side_a, X, 1)
-    n_a = Cthonios.facet_normal(X_a)
-    @test n_a == SVector{2, Float64}(0., -1.)
-
-    X_a = Cthonios.facet_field(side_a, X, 2)
-    n_a = Cthonios.facet_normal(X_a)
-    @test n_a == SVector{2, Float64}(1., 0.)
-
-    X_a = Cthonios.facet_field(side_a, X, 1, 1)
-    @test X_a == SVector{2, Float64}(0., 0.)
-    X_a = Cthonios.facet_field(side_a, X, 2, 1)
-    @test X_a == SVector{2, Float64}(1., 0.)
-    
-    X_a = Cthonios.facet_field(side_a, X, 1, 2)
-    @test X_a == SVector{2, Float64}(1., 0.)
-    X_a = Cthonios.facet_field(side_a, X, 2, 2)
-    @test X_a == SVector{2, Float64}(1., 1.)
-    
-    side_b = pair.side_b
-
-    # test getting coordinates and normal on surface
-    X_b = Cthonios.facet_field(side_b, X, 1)
-    n_b = Cthonios.facet_normal(X_b)
-    @test n_b == SVector{2, Float64}(0., 1.)
-
-    X_b = Cthonios.facet_field(side_b, X, 2)
-    n_b = Cthonios.facet_normal(X_b)
-    @test n_b == SVector{2, Float64}(-1., 0.)
-
-    X_b = Cthonios.facet_field(side_b, X, 1, 1)
-    @test X_b == SVector{2, Float64}(1., 1.)
-    X_b = Cthonios.facet_field(side_b, X, 2, 1)
-    @test X_b == SVector{2, Float64}(0., 1.)
-    
-    X_b = Cthonios.facet_field(side_b, X, 1, 2)
-    @test X_b == SVector{2, Float64}(0., 1.)
-    X_b = Cthonios.facet_field(side_b, X, 2, 2)
-    @test X_b == SVector{2, Float64}(0., 0.)
-end
-
-# the below test assumes that the the contact surfaces
-# are identical in element size and count
-function test_neareast_neighbor_search_two_block_tri3_mesh(mn)
-    X, pair = two_block_tri3_mesh_helper(mn)
-    U = zeros(size(X))
-    Cthonios.update_nearest_neighbors!(pair, X, U)
-    side_a = reinterpret(SVector{2, Int}, pair.side_a.side_nodes)
-    side_b = reinterpret(SVector{2, Int}, pair.side_b.side_nodes)
-
-    for n in axes(pair.side_b.side_nodes, 2)
-        x_b = SMatrix{2, 2, Float64, 4}(sortslices(X[:, pair.side_b.side_nodes[:, n]], dims=2))
-        x_as = [X[:, Cthonios.get_interaction_facet(pair, m, n)] for m in axes(pair.interactions, 1)]
-        x_as = map(x -> sortslices(x, dims=2), x_as)
-        x_as = map(x -> SMatrix{2, 2, Float64, 4}(x), x_as)
-        found_one = false
-        for x_a in x_as
-            for a in eachcol(x_a)
-                if any(isapprox(SVector{2, Float64}(a), col; atol=5e-4) for col in eachcol(x_b))
-                    found_one = true
-                    break
-                end
-            end
-            @test found_one
-        end
+# Straight line of edges at height y from x0 to x1. With outward = +1 the
+# facet normals point in +y.
+function line_surface(type, x0, x1, n, y; outward = 1)
+    p = type == :edge2 ? 1 : 2
+    xs = range(x0, x1, length = p * n + 1)
+    coords = vcat(collect(xs)', fill(y, 1, length(xs)))
+    facets = zeros(Int, p + 1, n)
+    for e in 1:n
+        i = p * (e - 1) + 1
+        # left to right has an outward normal in -y
+        facets[:, e] = p == 1 ? [i, i + 1] : [i, i + 2, i + 1]
     end
+    if outward > 0
+        facets = facets[_flip[type], :]
+    end
+    return coords, facets
 end
 
-function test_integral_in_overlap()
-    penalty_length = 0.1
-    edge_smoothing = 0.2
-    ξ = SVector{2, Float64}(0.2, 0.9)
-    δ = 0.5
-    @test Cthonios.integrate_gap(ξ, SVector{2, Float64}(-0.1, 0.1), δ) ≈ Inf
-    @test Cthonios.integrate_gap(ξ, SVector{2, Float64}(0.1, -0.1), δ) ≈ Inf
-    @test Cthonios.integrate_gap(ξ, SVector{2, Float64}(-0.1, -0.1), δ) ≈ Inf
-    @test Cthonios.integrate_gap(ξ, SVector{2, Float64}(-0.1, -0.2), δ) ≈ Inf
-    @test Cthonios.integrate_gap(ξ, SVector{2, Float64}(-0.1, -0.1 + 1e-12), δ) ≈ Inf
-    @test Cthonios.integrate_gap(ξ, SVector{2, Float64}(-0.2, 0.6), δ) ≈ Inf
-    @test Cthonios.integrate_gap(ξ, SVector{2, Float64}(0.7, -0.3), δ) ≈ Inf
-    @test Cthonios.integrate_gap(ξ, SVector{2, Float64}(0.7, 0.0), δ) ≈ Inf
-    @test Cthonios.integrate_gap(ξ, SVector{2, Float64}(0.0, 0.7), δ) ≈ Inf
-    @test Cthonios.integrate_gap(ξ, SVector{2, Float64}(0.2, 0.0), δ) ≈ Inf
-    @test Cthonios.integrate_gap(ξ, SVector{2, Float64}(0.0, 0.3), δ) ≈ Inf
-    @test Cthonios.integrate_gap(ξ, SVector{2, Float64}(0.0, 0.0), δ) ≈ Inf
-end
-
-# function _integrate_gap_numeric(xi, g, delta)
-#     N = 10_000
-#     xig = range(0.5/N, stop = 1.0 - 0.5/N, length = N)
-
-#     dxi = xi[2] - xi[1]
-#     w = dxi / N
-
-#     gap(x) = g[1] + x * (g[2] - g[1])
-
-#     p(x) = begin
-#         v = gap(x)
-#         v < delta ? (v / delta + delta / v - 2) : 0.0
-#     end
-
-#     # return sum(p, xig) * w
-#     return sum(map(p, xig)) * w
-# end
-
-function _integrate_gap_numeric(xi, g, delta)
-    N = 10_000
-
-    ξ0, ξ1 = xi
-    g0, g1 = g
-
-    # enforce positive orientation (important!)
-    if ξ1 < ξ0
-        ξ0, ξ1 = ξ1, ξ0
-        g0, g1 = g1, g0
+# Flat grid of faces at height z over [x0, x1] x [y0, y1]. With outward = +1
+# the facet normals point in +z.
+function plane_surface(type, x0, x1, nx, y0, y1, ny, z; outward = 1)
+    p = type in (:quad4, :tri3) ? 1 : 2
+    xs = range(x0, x1, length = p * nx + 1)
+    ys = range(y0, y1, length = p * ny + 1)
+    id(i, j) = j * length(xs) + i + 1
+    coords = zeros(3, length(xs) * length(ys))
+    for j in 0:length(ys) - 1, i in 0:length(xs) - 1
+        coords[:, id(i, j)] = [xs[i + 1], ys[j + 1], z]
     end
-
-    dξ = ξ1 - ξ0
-    w  = dξ / N
-
-    # midpoint rule on [0,1]
-    xg = range(0.5/N, stop = 1.0 - 0.5/N, length = N)
-
-    function gap_at_x(x)
-        ξ = ξ0 + x * dξ
-        return g0 + (ξ - ξ0) / dξ * (g1 - g0)
-    end
-
-    function p(x)
-        v = gap_at_x(x)
-        if v <= 0
-            return Inf
-        elseif v < delta
-            return v / delta + delta / v - 2
+    facets = Vector{Int}[]
+    for ey in 0:ny - 1, ex in 0:nx - 1
+        i, j = p * ex, p * ey
+        c1, c2, c3, c4 = id(i, j), id(i + p, j), id(i + p, j + p), id(i, j + p)
+        if type == :quad4
+            push!(facets, [c1, c2, c3, c4])
+        elseif type == :quad9
+            push!(facets, [c1, c2, c3, c4, id(i + 1, j), id(i + 2, j + 1), id(i + 1, j + 2), id(i, j + 1), id(i + 1, j + 1)])
+        elseif type == :tri3
+            push!(facets, [c1, c2, c3])
+            push!(facets, [c1, c3, c4])
         else
-            return 0.0
+            push!(facets, [c1, c2, c3, id(i + 1, j), id(i + 2, j + 1), id(i + 1, j + 1)])
+            push!(facets, [c1, c3, c4, id(i + 1, j + 1), id(i + 1, j + 2), id(i, j + 1)])
         end
     end
-
-    return sum(p(x) for x in xg) * w
+    facets = hcat(facets...)
+    if outward < 0
+        facets = facets[_flip[type], :]
+    end
+    return coords, facets
 end
 
-function test_integral_both_in_contact()
-    ξ = SVector{2, Float64}(0.2, 0.9)
-    g1 = SVector{2, Float64}(0.1, 0.3)
-    g2 = SVector{2, Float64}(0.3, 0.1)
-    δ = 0.5
-    integral_1 = Cthonios.integrate_gap(ξ, g1, δ)
-    integral_2 = Cthonios.integrate_gap(ξ, g2, δ)
-    @test integral_1 ≈ integral_2
-
-    integral_3 = _integrate_gap_numeric(ξ, g1, δ)
-    integral_4 = _integrate_gap_numeric(ξ, g2, δ)
-
-    @test isapprox(integral_1, integral_3, rtol = 1e-7)
-    @test isapprox(integral_2, integral_4, rtol = 1e-7)
+# Primary surface on top of a lower body (normals +y / +z) and a secondary
+# surface on the bottom of an upper body (normals -y / -z), penetrating by δ
+# (negative δ separates them). The secondary surface is smaller than the
+# primary one and uses a different discretization.
+function two_surface_problem(type_a, type_b, δ; dim = 2, n_a = 4, n_b = 3, q_degree = nothing)
+    if dim == 2
+        X_a, f_a = line_surface(type_a, 0., 2., n_a, 0.; outward = 1)
+        X_b, f_b = line_surface(type_b, 0.3, 1.7, n_b, -δ; outward = -1)
+        area = 1.4
+    else
+        X_a, f_a = plane_surface(type_a, 0., 2., n_a, 0., 1.5, n_a, 0.; outward = 1)
+        X_b, f_b = plane_surface(type_b, 0.3, 1.7, n_b, 0.2, 1.3, n_b, -δ; outward = -1)
+        area = 1.4 * 1.1
+    end
+    X = hcat(X_a, X_b)
+    f_b = f_b .+ size(X_a, 2)
+    el_a, el_b = _surface_element[type_a], _surface_element[type_b]
+    q_a = q_degree === nothing ? polynomial_degree(el_a) + 1 : q_degree
+    q_b = q_degree === nothing ? polynomial_degree(el_b) + 1 : q_degree
+    side_a = CM.ContactSurface(el_a, f_a; q_degree = q_a)
+    side_b = CM.ContactSurface(el_b, f_b; q_degree = q_b)
+    cache = CM.ContactPairCache(side_a, side_b)
+    return X, cache, area
 end
 
-function test_integral_both_equal_in_contact()
-    ξ = SVector{2, Float64}(0.2, 0.9)
-    g = SVector{2, Float64}(0.3, 0.3)
-    δ = 0.5
-    integral_1 = _integrate_gap_numeric(ξ, g, δ)
-    integral_2 = Cthonios.integrate_gap(ξ, g, δ)
-    @test integral_1 ≈ integral_2
-    # g[2] = g[2] + 1e-8
-    g = SVector{2, Float64}(0.3, 0.3 + 1e-8)
-    integral_3 = Cthonios.integrate_gap(ξ, g, δ)
-    @test isapprox(integral_2, integral_3, atol=1e-7)
+function fd_gradient(f, U; h = 1.e-6)
+    g = zeros(length(U))
+    for i in eachindex(U)
+        Up = copy(U); Up[i] += h
+        Um = copy(U); Um[i] -= h
+        g[i] = (f(Up) - f(Um)) / (2h)
+    end
+    return g
 end
 
-function test_integral_both_out_of_contact()
-    ξ = SVector{2, Float64}(0.2, 0.9)
-    g1 = SVector{2, Float64}(0.6, 0.8)
-    g2 = SVector{2, Float64}(0.8, 0.6)
-    δ = 0.5
-    integral_1 = Cthonios.integrate_gap(ξ, g1, δ)
-    integral_2 = Cthonios.integrate_gap(ξ, g2, δ)
-    @test integral_1 ≈ 0.0
-    @test integral_2 ≈ 0.0
-    integral_3 = _integrate_gap_numeric(ξ, g1, δ)
-    @test isapprox(integral_1, integral_3, atol=1e-7)
+function fd_jacobian(f, U; h = 1.e-6)
+    cols = map(eachindex(U)) do i
+        Up = copy(U); Up[i] += h
+        Um = copy(U); Um[i] -= h
+        (f(Up) - f(Um)) / (2h)
+    end
+    return hcat(cols...)
 end
 
-function test_integral_both_equal_out_of_contact()
-    ξ = SVector{2, Float64}(0.2, 0.9)
-    g1 = SVector{2, Float64}(0.8, 0.8)
-    g2 = SVector{2, Float64}(0.8, 0.8)
-    δ = 0.5
-    integral_1 = Cthonios.integrate_gap(ξ, g1, δ)
-    integral_2 = Cthonios.integrate_gap(ξ, g2, δ)
-    @test integral_1 ≈ 0.0
-    @test integral_2 ≈ 0.0
-    integral_3 = _integrate_gap_numeric(ξ, g1, δ)
-    @test isapprox(integral_1, integral_3, atol = 1e-7)
+###############################################################################
+# Tests
+###############################################################################
+function test_contact_pair_constructor()
+    pair = ContactPair("cs1", "cs2")
+    @test pair.side_a == "cs1"
+    @test pair.side_b == "cs2"
+    pair = ContactPair(:cs1, :cs2)
+    @test pair.side_a == "cs1"
+    @test pair.side_b == "cs2"
 end
 
-function test_integral_in_out_of_contact()
-    ξ = SVector{2, Float64}(0.2, 0.9)
-    g1 = SVector{2, Float64}(0.1, 0.7)
-    g2 = SVector{2, Float64}(0.7, 0.1)
-    δ = 0.5
-    integral_1 = Cthonios.integrate_gap(ξ, g1, δ)
-    integral_2 = Cthonios.integrate_gap(ξ, g2, δ)
-    @test integral_1 ≈ integral_2
-    integral_3 = Cthonios.integrate_gap(ξ, g1, δ)
-    @test isapprox(integral_1, integral_3, atol = 1e-7)
+function test_surface_basis(el)
+    basis = CM.SurfaceBasis(el)
+    dom = basis.domain
+    nodes = CM.exodus_node_coordinates(dom, CM.num_surface_nodes(basis))
+    rfe_values(ξ) = ReferenceFiniteElements.shape_function_value(el, CM._rfe_point(dom, ξ))
+    # nodal at the Exodus node locations
+    for (j, ξ) in enumerate(nodes)
+        @test CM.shape_function_values(basis, ξ) ≈ [i == j ? 1. : 0. for i in 1:length(nodes)] atol = 1.e-12
+    end
+    # and spans the same space as the element's own shape functions
+    A = hcat([rfe_values(ξ) for ξ in nodes]...)
+    for ξ in CM._sample_points(dom, 7)
+        N = CM.shape_function_values(basis, ξ)
+        @test A * N ≈ rfe_values(ξ) atol = 1.e-12
+        @test sum(N) ≈ 1.
+        # gradients against finite differences of the values
+        ∇N = CM.shape_function_gradients(basis, ξ)
+        for d in 1:length(ξ)
+            e = SVector(ntuple(i -> i == d ? 1.e-6 : 0., length(ξ)))
+            ∇N_fd = (CM.shape_function_values(basis, ξ + e) - CM.shape_function_values(basis, ξ - e)) / 2.e-6
+            @test ∇N[:, d] ≈ ∇N_fd atol = 1.e-8
+        end
+    end
+end
+
+# compare the closest point projection with a dense sampling of the facet
+function test_closest_point_projection(el, X::SMatrix{ND}) where ND
+    basis = CM.SurfaceBasis(el)
+    dom = basis.domain
+    samples = CM._sample_points(dom, 40_000)
+    for (k, dom_pt) in enumerate(CM._sample_points(dom, 20))
+        # points around the facet, many of them project onto its boundary
+        x_on = X * CM.shape_function_values(basis, 1.6 * (dom_pt - CM.centroid(dom)) + CM.centroid(dom))
+        x = x_on + 0.3 * SVector{ND}(ntuple(i -> sin(3k + i), ND))
+        ξ, B = CM.closest_point_projection(basis, X, x)
+        @test CM.project_to_domain(dom, ξ) ≈ ξ
+        d_cpp = norm(X * CM.shape_function_values(basis, ξ) - x)
+        d_min = minimum(s -> norm(X * CM.shape_function_values(basis, s) - x), samples)
+        @test d_cpp <= d_min + 1.e-12
+        @test d_cpp >= d_min - 2.e-2
+    end
+end
+
+function test_closest_point_projection()
+    # straight, curved and warped facets
+    test_closest_point_projection(Edge{Lagrange, 1}(), SMatrix{2, 2}(0., 0., 1., 0.2))
+    test_closest_point_projection(Edge{Lagrange, 2}(), SMatrix{2, 3}(0., 0., 1., 0., 0.5, 0.2))
+    test_closest_point_projection(
+        boundary_element(Tri{Lagrange, 2}(), 1), SMatrix{2, 3}(0., 0., 1., 0., 0.5, 0.15)
+    )
+    test_closest_point_projection(Quad{Lagrange, 1}(), SMatrix{3, 4}(0., 0., 0., 1., 0., 0.1, 1.1, 1., 0.3, 0., 0.9, 0.))
+    test_closest_point_projection(Tri{Lagrange, 1}(), SMatrix{3, 3}(0., 0., 0., 1., 0., 0.1, 0.2, 1., 0.3))
+    X9 = SMatrix{3, 9}(
+        0., 0., 0., 1., 0., 0., 1., 1., 0., 0., 1., 0.,
+        0.5, 0., 0.1, 1., 0.5, 0.1, 0.5, 1., 0.1, 0., 0.5, 0.1, 0.5, 0.5, 0.2
+    )
+    test_closest_point_projection(Quad{Lagrange, 2}(), X9)
+end
+
+# analytic gap derivatives against finite differences of the true gap
+# (re-projecting for every perturbation) for points that project inside a
+# curved facet, onto one of its edges and onto one of its vertices
+function test_gap_linearization(el, X::SMatrix{ND, NN}, ξ_targets, offset) where {ND, NN}
+    basis = CM.SurfaceBasis(el)
+    M = ND * (NN + 1)
+    split(y) = (SVector{ND}(y[1:ND]), SMatrix{ND, NN}(y[ND + 1:end]))
+    function gap(y)
+        xq, xa = split(y)
+        ξ, _ = CM.closest_point_projection(basis, xa, xq)
+        return -norm(xq - xa * CM.shape_function_values(basis, ξ))
+    end
+    function linearization(y)
+        xq, xa = split(y)
+        ξ, B = CM.closest_point_projection(basis, xa, xq)
+        return CM.GapLinearization(basis, xa, xq, ξ, B)
+    end
+    for ξt in ξ_targets
+        # a point behind the surface near x(ξt)
+        x_on, J = CM.surface_position_and_tangents(basis, X, SVector{length(ξt)}(ξt))
+        n, _ = CM.normal_and_measure(J)
+        xq = x_on - 0.05 * n + offset
+        y = SVector{M}(vcat(xq, vec(X)))
+        lin = linearization(y)
+        ∇g = CM.gap_gradient(lin)
+        @test ∇g ≈ fd_gradient(gap, Vector(y)) rtol = 1.e-6
+        H = hcat([CM.gap_hessian_action(lin, setindex(zero(y), 1., j)) for j in 1:M]...)
+        @test H ≈ H' atol = 1.e-10
+        H_fd = fd_jacobian(z -> Vector(CM.gap_gradient(linearization(SVector{M}(z)))), Vector(y))
+        @test H ≈ H_fd rtol = 1.e-5 atol = 1.e-7
+    end
+end
+
+function test_gap_linearization()
+    # curved edge: interior, beyond an end
+    X3 = SMatrix{2, 3}(0., 0., 1., 0.1, 0.5, 0.15)
+    test_gap_linearization(Edge{Lagrange, 2}(), X3, ([0.3], [-0.2]), SVector(0., 0.))
+    test_gap_linearization(Edge{Lagrange, 2}(), X3, ([1.0],), SVector(0.15, 0.))
+    # warped quad9: interior, beyond an edge, beyond a corner
+    X9 = SMatrix{3, 9}(
+        0., 0., 0., 1., 0., 0.1, 1., 1., 0., 0., 1., 0.1,
+        0.5, 0., 0.1, 1., 0.5, 0.1, 0.5, 1., 0.1, 0., 0.5, 0.1, 0.5, 0.5, 0.2
+    )
+    test_gap_linearization(Quad{Lagrange, 2}(), X9, ([0.2, -0.3],), SVector(0., 0., 0.))
+    test_gap_linearization(Quad{Lagrange, 2}(), X9, ([1.0, 0.1],), SVector(0.1, 0., 0.))
+    test_gap_linearization(Quad{Lagrange, 2}(), X9, ([1.0, 1.0],), SVector(0.1, 0.1, 0.))
+    # curved tri6: interior, beyond the hypotenuse
+    X6 = SMatrix{3, 6}(0., 0., 0., 1., 0., 0.1, 0., 1., 0., 0.5, 0., 0.1, 0.5, 0.5, 0.15, 0., 0.5, 0.05)
+    test_gap_linearization(Tri{Lagrange, 2}(), X6, ([0.25, 0.3],), SVector(0., 0., 0.))
+    test_gap_linearization(Tri{Lagrange, 2}(), X6, ([0.5, 0.5],), SVector(0.1, 0.1, 0.))
+end
+
+# the BVH search finds a superset of the facets whose grown bounding boxes
+# overlap and every pair it finds does overlap
+function test_search_against_brute_force(dim)
+    Random.seed!(1234)
+    if dim == 2
+        X, cache, _ = two_surface_problem(:edge2, :edge2, 0.01; n_a = 17, n_b = 11)
+    else
+        X, cache, _ = two_surface_problem(:quad4, :tri3, 0.01; dim = 3, n_a = 9, n_b = 7)
+    end
+    U = 0.02 * randn(size(X))
+    CM.update_interactions!(cache, X, U)
+    boxes_a, boxes_b = cache.boxes_a, cache.boxes_b
+    overlap(p, q) = all(p.lo .<= q.up) && all(q.lo .<= p.up)
+    for b in axes(cache.interactions, 2)
+        brute = sort([a for a in eachindex(boxes_a) if overlap(boxes_a[a], boxes_b[b])])
+        found = sort(filter(>(0), cache.interactions[:, b]))
+        @test cache.num_interactions[b] == length(brute)
+        @test found == brute
+    end
+end
+
+function test_flat_penetration(type_a, type_b, dim)
+    δ = 1.e-2
+    κ = 1.e3
+    form = CM.PenaltyContact(κ)
+    X, cache, area = two_surface_problem(type_a, type_b, δ; dim = dim)
+    U = zeros(size(X))
+    CM.update_interactions!(cache, X, U)
+    gaps = CM.contact_gaps(cache, X, U)
+    @test all(isfinite, gaps)
+    @test all(g -> isapprox(g, -δ; atol = 1.e-12), gaps)
+    @test CM.contact_energy(form, cache, X, U) ≈ 0.5 * κ * δ^2 * area rtol = 1.e-10
+
+    # force balance: equal and opposite resultants of magnitude κ δ A
+    R = zeros(size(X))
+    CM.assemble_contact_vector!(R, form, cache, X, U)
+    n_a = size(X, 2) - length(unique(cache.side_b.facets))
+    R_a = vec(sum(R[:, 1:n_a], dims = 2))
+    R_b = vec(sum(R[:, n_a + 1:end], dims = 2))
+    @test R_a + R_b ≈ zeros(dim) atol = 1.e-10
+    @test R_b[dim] ≈ -κ * δ * area rtol = 1.e-8
+
+    # separated surfaces: positive gaps and no energy or force
+    X, cache, _ = two_surface_problem(type_a, type_b, -δ; dim = dim)
+    CM.update_interactions!(cache, X, U)
+    gaps = CM.contact_gaps(cache, X, U)
+    @test all(g -> isapprox(g, δ; atol = 1.e-12), gaps)
+    @test CM.contact_energy(form, cache, X, U) == 0.
+    R = zeros(size(X))
+    CM.assemble_contact_vector!(R, form, cache, X, U)
+    @test norm(R) == 0.
+    @test iszero(CM.contact_stiffness(form, cache, X, U))
+end
+
+function test_derivatives(type_a, type_b, dim)
+    Random.seed!(42)
+    form = CM.PenaltyContact(1.e2)
+    X, cache, _ = two_surface_problem(type_a, type_b, 0.02; dim = dim, n_a = 3, n_b = 2)
+    U = 2.e-3 * randn(size(X))
+    CM.update_interactions!(cache, X, U)
+    energy(u) = CM.contact_energy(form, cache, X, u)
+    function residual(u)
+        R = zeros(size(X))
+        CM.assemble_contact_vector!(R, form, cache, X, u)
+        return vec(R)
+    end
+    R = residual(U)
+    @test norm(R) > 0.
+    @test R ≈ fd_gradient(energy, U) rtol = 1.e-6
+
+    K = CM.contact_stiffness(form, cache, X, U)
+    @test Matrix(K) ≈ Matrix(K)' rtol = 1.e-10
+    @test Matrix(K) ≈ fd_jacobian(residual, U) rtol = 1.e-6
+
+    V = randn(size(X))
+    Hv = zeros(size(X))
+    CM.assemble_contact_matrix_action!(Hv, form, cache, X, U, V)
+    @test vec(Hv) ≈ K * vec(V) rtol = 1.e-10
+end
+
+# facet normals of mesh sidesets point out of the (convex) domain
+function test_mesh_surface_normals(mesh_file)
+    mesh = UnstructuredMesh(mesh_file)
+    X = mesh.nodal_coords
+    U = zero(X)
+    center = vec(sum(X, dims = 2)) / size(X, 2)
+    for sset in keys(mesh.sideset_sides)
+        surf = CM.ContactSurface(mesh, sset)
+        @test CM.num_facets(surf) == length(mesh.sideset_sides[sset])
+        ξc = CM.centroid(surf.basis.domain)
+        for f in 1:CM.num_facets(surf)
+            x = CM.facet_coordinates(surf, X, U, f)
+            x_c, J = CM.surface_position_and_tangents(surf.basis, x, ξc)
+            n, _ = CM.normal_and_measure(J)
+            @test dot(n, x_c - center) > 0.
+        end
+    end
+end
+
+# push the top block of the two block mesh down onto the bottom block
+function test_two_block_mesh()
+    mesh = UnstructuredMesh(Base.source_dir() * "/two_block_tri3_mesh.exo")
+    X = mesh.nodal_coords
+    form = CM.PenaltyContact(1.e3)
+    caches = CM.create_contact_pair_caches(mesh, [ContactPair("interface_bottom", "interface_top")])
+    cache = caches.contact_pair_interface_bottom_interface_top
+    @test CM.spatial_dimension(cache) == 2
+
+    U = zeros(size(X))
+    CM.update_interactions!(caches, X, U)
+    gaps = CM.contact_gaps(cache, X, U)
+    @test all(isfinite, gaps)
+    g0 = minimum(gaps)
+    @test g0 > -1.e-8
+
+    # rigidly move the block holding the secondary surface down by δ past touching
+    δ = 1.e-3
+    top_nodes = unique(cache.side_b.facets)
+    block_nodes = [unique(vec(c)) for c in values(mesh.element_conns)]
+    top_block = only(filter(nodes -> !isempty(intersect(nodes, top_nodes)), block_nodes))
+    U[2, top_block] .= -(δ + g0)
+    CM.update_interactions!(caches, X, U)
+    gaps = CM.contact_gaps(cache, X, U)
+    @test all(isfinite, gaps)
+
+    # the energy matches the gap field integrated over the secondary surface
+    side_b = cache.side_b
+    expected = 0.
+    for b in 1:CM.num_facets(side_b)
+        x = CM.facet_coordinates(side_b, X, U, b)
+        for q in 1:CM.num_quadrature_points(side_b)
+            _, J = CM.surface_position_and_tangents(side_b.basis, x, side_b.quadrature.points[q])
+            _, dA = CM.normal_and_measure(J)
+            expected += CM.energy_density(form, gaps[q, b]) * dA * side_b.quadrature.weights[q]
+        end
+    end
+    E = CM.contact_energy(form, caches, X, U)
+    @test E ≈ expected
+    @test E > 0.
+
+    R = zeros(size(X))
+    CM.assemble_contact_vector!(R, form, caches, X, U)
+    @test vec(sum(R, dims = 2)) ≈ zeros(2) atol = 1.e-10 * norm(R)
+    # the bottom block is pushed down and the top block up
+    @test sum(R[2, top_block]) < 0.
 end
 
 @testset "ContactPair" begin
     test_contact_pair_constructor()
 end
 
-@testset "ContactSurface" begin
-    test_contact_surface_constructor_and_show()
-end
-
-@testset "Nearest neighbor search" begin
-    test_neareast_neighbor_search_single_quad()
-    test_neareast_neighbor_facet_field_single_quad()
-    for mn in [1, 2, 3, 4, 5]
-        test_neareast_neighbor_search_two_block_tri3_mesh(mn)
+@testset "Surface bases" begin
+    for el in (
+        Edge{Lagrange, 1}(), Edge{Lagrange, 2}(),
+        boundary_element(Tri{Lagrange, 1}(), 1), boundary_element(Tri{Lagrange, 2}(), 1),
+        Quad{Lagrange, 1}(), Quad{Lagrange, 2}(),
+        Tri{Lagrange, 1}(), Tri{Lagrange, 2}()
+    )
+        test_surface_basis(el)
     end
 end
 
-@testset "Integral penalty contact tests" begin
-    test_integral_in_overlap()
-    test_integral_both_in_contact()
-    test_integral_both_equal_in_contact()
-    test_integral_both_out_of_contact()
-    test_integral_both_equal_out_of_contact()
-    test_integral_in_out_of_contact()
+@testset "Closest point projection" begin
+    test_closest_point_projection()
+end
+
+@testset "Gap linearization" begin
+    test_gap_linearization()
+end
+
+@testset "Contact search" begin
+    test_search_against_brute_force(2)
+    test_search_against_brute_force(3)
+end
+
+@testset "Flat penetration" begin
+    for (a, b) in ((:edge2, :edge2), (:edge2, :edge3), (:edge3, :edge2), (:edge3, :edge3))
+        test_flat_penetration(a, b, 2)
+    end
+    for (a, b) in ((:quad4, :quad4), (:quad4, :tri3), (:tri3, :quad9), (:quad9, :tri6), (:tri6, :quad4))
+        test_flat_penetration(a, b, 3)
+    end
+end
+
+@testset "Derivatives" begin
+    for (a, b) in ((:edge2, :edge2), (:edge3, :edge2), (:edge2, :edge3))
+        test_derivatives(a, b, 2)
+    end
+    for (a, b) in ((:quad4, :quad4), (:tri3, :quad4), (:quad9, :tri3), (:tri6, :quad4))
+        test_derivatives(a, b, 3)
+    end
+end
+
+@testset "Mesh contact surfaces" begin
+    test_mesh_surface_normals(Base.source_dir() * "/mesh/patch_test_mesh_quad4.g")
+    test_mesh_surface_normals(Base.source_dir() * "/mesh/patch_test_mesh_quad9.g")
+    test_mesh_surface_normals(Base.source_dir() * "/../examples/mechanics/cube/cube.g")
+    test_two_block_mesh()
 end

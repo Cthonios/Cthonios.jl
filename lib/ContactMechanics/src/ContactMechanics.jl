@@ -1,77 +1,56 @@
 module ContactMechanics
-# Organize contact as follows
-# 1. enforcement strategy, e.g. node-face, face-face, mortar
-# 2. contact formulation, e.g. penalty, AL
+
+# Contact is organized along two axes
+#   1. the enforcement strategy: how the contact constraint is discretized
+#      (currently quadrature-point-to-surface, see Assembly.jl)
+#   2. the formulation: how the constraint is enforced (currently
+#      frictionless penalty, see PenaltyContact.jl)
 #
+# Surfaces may be made of any facet type ReferenceFiniteElements provides
+# (edges in 2D, triangles and quadrilaterals in 3D, any polynomial degree).
+# The broad phase search uses ImplicitBVH.jl and every evaluation runs in
+# KernelAbstractions kernels, so all of it works on GPU arrays.
+
+export AbstractContactFormulation
+export ContactPair
+export ContactPairCache
+export ContactSurface
+export PenaltyContact
+export assemble_contact_matrix_action!
+export assemble_contact_vector!
+export contact_energy
+export contact_gaps
+export contact_stiffness
+export create_contact_pair_caches
+export update_interactions!
+
+import Adapt
+import Atomix
+import KernelAbstractions as KA
+using DocStringExtensions
 using FiniteElementContainers
+using ImplicitBVH
+using ImplicitBVH: BBox
+using KernelAbstractions: @index, @kernel
+using LinearAlgebra
 using ReferenceFiniteElements
+using SparseArrays
 using StaticArrays
 
-abstract type AbstractContactEnforcement end
+"""
+$(TYPEDEF)
+Supertype of contact constraint enforcement methods (penalty, augmented
+Lagrangian, ...).
+"""
 abstract type AbstractContactFormulation end
 
-function assemble_contact_matrix!(
-    enforcement::AbstractContactEnforcement,
-    formulation::AbstractContactFormulation,
-    caches::NamedTuple,
-    X, U
-)
-    for cache in values(caches)
-        assemble_contact_matrix!(enforcement, formulation, cache, X, U)
-    end
-end
-
-function assemble_contact_scalar!(
-    energy,
-    enforcement::AbstractContactEnforcement,
-    formulation::AbstractContactFormulation,
-    caches::NamedTuple,
-    # caches,
-    X, U
-)
-    for cache in values(caches)
-        assemble_contact_scalar!(energy, enforcement, formulation, cache, X, U)
-    end
-end
-
-function assemble_contact_vector!(
-    vector,
-    enforcement::AbstractContactEnforcement,
-    formulation::AbstractContactFormulation,
-    caches::NamedTuple,
-    X, U
-)
-    for cache in values(caches)
-        assemble_contact_vector!(vector, enforcement, formulation, cache, X, U)
-    end
-end
-
-# only for 2D
-# assumes....
-# closest point projection distance
-include("AD.jl")
+include("SurfaceInterpolation.jl")
 include("ContactSurface.jl")
 include("ContactPair.jl")
-
 include("ClosestPointProjection.jl")
+include("GapLinearization.jl")
 include("Search.jl")
-
 include("PenaltyContact.jl")
-include("Mortar.jl")
-
-
-# TODO contact_stiffness_side_a_side_b
-# need to be careful when facet element types differ
-
-# used to construct these guys
-function create_contact_pair_caches(
-    mesh, dof, contact_pairs;
-    kwargs...
-)
-    @assert num_dimensions(mesh) == 2 "Contact is only supported in 2D currently"
-    syms = map(x -> Symbol("contact_pair_$(x.side_a)_$(x.side_b)"), contact_pairs)
-    caches = map(x -> ContactPairCache(mesh, dof, :displ, x; kwargs...), contact_pairs)
-    return NamedTuple{tuple(syms...)}(tuple(caches...))
-end
+include("Assembly.jl")
 
 end # module ContactMechanics

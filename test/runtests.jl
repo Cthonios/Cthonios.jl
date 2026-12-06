@@ -54,9 +54,10 @@ end
 #   include("TestCLI.jl")
 # end
 
-# @testset "Contact" begin
-#   include("TestContact.jl")
-# end
+@testset "Contact" begin
+  include("TestContact.jl")
+  include("TestContactObjective.jl")
+end
 
 @testset "Objectives" begin
   # include("objectives/TestDesignObjective.jl")

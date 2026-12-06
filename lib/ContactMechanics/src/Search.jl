@@ -1,79 +1,117 @@
-# TODO incorporate self contact into search or
-# dispatch on it somehow
+# Broad phase contact search with ImplicitBVH.jl
+#
+# 1. a bounding box of every facet in the current configuration is computed
+#    in a kernel and grown by `search_tolerance` times its largest extent
+#    (2D boxes get a zero z extent),
+# 2. a BVH is built over each surface and the two trees are traversed against
+#    each other; on GPU arrays ImplicitBVH runs this on the device,
+# 3. the overlapping (primary, secondary) pairs are binned per secondary facet
+#    into `interactions` with atomic counters.
 
-# only works for linear edge elements
-# function _edge_is_self(cache, a, b)
-#     side_a = cache.side_a.side_nodes
-#     side_b = cache.side_b.side_nodes
-#     return side_a[1, a] == side_b[1, b] && \
-#         side_b[2, a] == side_b[2, b]
-# end
-
-# only works for linear edge elements
-# function _edges_are_adjacent_non_pacman(cache, X, a, b)
-#     side_a = cache.side_a.side_nodes
-#     side_b = cache.side_b.side_nodes
-#     adj_case_1 = side_a[2, a] == side_b[1, b]
-#     adj_case_2 = side_a[1, a] == side_b[2, b]
-
-
-# end
-
-@inline function _min_distance_between_edges(cache, X, U, edge_1_index, edge_2_index)
-    min_distance = 1e12
-
-    for dn in axes(cache.side_a.side_nodes, 1)
-        for fn in axes(cache.side_b.side_nodes, 1)
-            u_d = facet_coordinates(cache.side_a, X, U, dn, edge_1_index)
-            u_f = facet_coordinates(cache.side_b, X, U, fn, edge_2_index)
-            temp_dist = dot(u_d - u_f, u_d - u_f)
-            min_distance = min(min_distance, temp_dist)
+@kernel function _facet_bounding_boxes_kernel!(
+    boxes, facets, X, U, tol, ::Val{ND}, ::Val{NN}
+) where {ND, NN}
+    f = @index(Global)
+    T = eltype(X)
+    # plain scalar loops: this kernel has to compile for GPUs
+    lo1, lo2, lo3 = typemax(T), typemax(T), zero(T)
+    up1, up2, up3 = typemin(T), typemin(T), zero(T)
+    if ND == 3
+        lo3, up3 = typemax(T), typemin(T)
+    end
+    for i in 1:NN
+        k = (facets[i, f] - 1) * ND
+        x1 = X[k + 1] + U[k + 1]
+        x2 = X[k + 2] + U[k + 2]
+        lo1, up1 = min(lo1, x1), max(up1, x1)
+        lo2, up2 = min(lo2, x2), max(up2, x2)
+        if ND == 3
+            x3 = X[k + 3] + U[k + 3]
+            lo3, up3 = min(lo3, x3), max(up3, x3)
         end
     end
-    return min_distance
+    δ = tol * max(up1 - lo1, up2 - lo2, up3 - lo3)
+    lo3 = ifelse(ND == 3, lo3 - δ, zero(T))
+    up3 = ifelse(ND == 3, up3 + δ, zero(T))
+    boxes[f] = BBox{T}((lo1 - δ, lo2 - δ, lo3), (up1 + δ, up2 + δ, up3))
 end
 
-function update_nearest_neighbors!(
-    cache::ContactPairCache,
-    X, U # eventually make distance func an input
-)
-    @assert size(X) == size(U)
-
-    distances = Vector{eltype(X)}(undef, 0)
-    closest_ids = Vector{Int}(undef, 0)
-
-    max_neighbors = size(cache.interactions, 1)
-
-    for b in axes(cache.side_b.side_nodes, 2)
-        resize!(distances, 0)
-        for a in axes(cache.side_a.side_nodes, 2)
-            if cache.self_contact
-                @assert false "TODO implement self contact corrections"
-            else
-                min_dist = _min_distance_between_edges(cache, X, U, a, b)
-            end
-            push!(distances, min_dist)
-        end
-        # @show distances
-        resize!(closest_ids, length(distances))
-        sortperm!(closest_ids, distances)
-        sort!(distances)
-
-        for n in axes(closest_ids, 1)
-            if !isfinite(distances[n])
-                closest_ids[n] = -1
-            end
-        end
-
-        @views cache.interactions[:, b] = closest_ids[1:max_neighbors]
-    end
-
-    return nothing
+function _facet_bounding_boxes!(boxes, surf::ContactSurface, X, U, tol)
+    nf = num_facets(surf)
+    nf == 0 && return boxes
+    backend = KA.get_backend(boxes)
+    ND = spatial_dimension(surf)
+    NN = num_surface_nodes(surf.basis)
+    _facet_bounding_boxes_kernel!(backend)(
+        boxes, surf.facets, X, U, tol, Val(ND), Val(NN);
+        ndrange = nf
+    )
+    KA.synchronize(backend)
+    return boxes
 end
 
-function update_nearest_neighbors!(cache::NamedTuple, X, U)
-    for pair in values(cache)
-        update_nearest_neighbors!(pair, X, U)
+@kernel function _bin_interactions_kernel!(interactions, num_interactions, contacts)
+    i = @index(Global)
+    a, b = contacts[i]
+    slot = Atomix.@atomic num_interactions[b] += 1
+    if slot <= size(interactions, 1)
+        interactions[slot, b] = a
     end
-    return nothing
+end
+
+"""
+$(TYPEDSIGNATURES)
+Broad phase search: find the candidate primary facets of every secondary
+facet in the current configuration `X + U` with a BVH from ImplicitBVH.jl.
+Call this whenever the configuration has changed enough that new facets may
+come into contact, e.g. at the start of every load step.
+
+Returns the number of secondary facets whose candidates did not all fit in
+`max_neighbors` (a warning is printed when this is nonzero).
+"""
+function update_interactions!(cache::ContactPairCache, X, U)
+    Xf, Uf = _flat(X), _flat(U)
+    if length(Xf) != length(Uf)
+        throw(DimensionMismatch("X and U have different sizes"))
+    end
+    interactions, num_interactions = cache.interactions, cache.num_interactions
+    fill!(interactions, 0)
+    fill!(num_interactions, 0)
+
+    if num_facets(cache.side_a) == 0 || num_facets(cache.side_b) == 0
+        return 0
+    end
+
+    _facet_bounding_boxes!(cache.boxes_a, cache.side_a, Xf, Uf, cache.search_tolerance)
+    _facet_bounding_boxes!(cache.boxes_b, cache.side_b, Xf, Uf, cache.search_tolerance)
+
+    bvh_a = BVH(cache.boxes_a, BBox{Float64})
+    bvh_b = BVH(cache.boxes_b, BBox{Float64})
+    traversal = traverse(bvh_a, bvh_b)
+    contacts = traversal.contacts
+
+    if length(contacts) > 0
+        backend = KA.get_backend(interactions)
+        _bin_interactions_kernel!(backend)(
+            interactions, num_interactions, contacts;
+            ndrange = length(contacts)
+        )
+        KA.synchronize(backend)
+    end
+
+    n_overflow = count(>(max_neighbors(cache)), num_interactions)
+    if n_overflow > 0
+        @warn "$n_overflow secondary facets found more than $(max_neighbors(cache)) " *
+              "candidate facets; extra candidates were dropped. Increase max_neighbors " *
+              "or decrease search_tolerance."
+    end
+    return n_overflow
+end
+
+function update_interactions!(caches::NamedTuple, X, U)
+    n = 0
+    for cache in values(caches)
+        n += update_interactions!(cache, X, U)
+    end
+    return n
 end

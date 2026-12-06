@@ -151,7 +151,6 @@ function _step_end_banner(::AbstractObjective, p; verbose::Bool = true)
 end
 
 
-# include("ContactObjective.jl")
 # include("ConstrainedObjective.jl")
 # include("DesignObjective.jl")
 include("EigenObjective.jl")
@@ -159,3 +158,4 @@ include("ExplicitDynamicsObjective.jl")
 include("HeatConductionObjective.jl")
 include("ImplicitDynamicsObjective.jl")
 include("QuasiStaticObjective.jl")
+include("ContactObjective.jl")
