@@ -1,16 +1,5 @@
 module ContactMechanics
 
-# Contact is organized along two axes
-#   1. the enforcement strategy: how the contact constraint is discretized
-#      (currently quadrature-point-to-surface, see Assembly.jl)
-#   2. the formulation: how the constraint is enforced (currently
-#      frictionless penalty, see PenaltyContact.jl)
-#
-# Surfaces may be made of any facet type ReferenceFiniteElements provides
-# (edges in 2D, triangles and quadrilaterals in 3D, any polynomial degree).
-# The broad phase search uses ImplicitBVH.jl and every evaluation runs in
-# KernelAbstractions kernels, so all of it works on GPU arrays.
-
 export AbstractContactFormulation
 export ContactPair
 export ContactPairCache

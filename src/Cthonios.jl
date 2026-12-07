@@ -52,6 +52,7 @@ export ScalarQOIExtractor
 export SingleDomainSimulation
 # export evolve!
 
+import ConstitutiveModels
 import ContactMechanics: ContactPair
 import FiniteElementContainers as FEC
 import FiniteElementContainers: 

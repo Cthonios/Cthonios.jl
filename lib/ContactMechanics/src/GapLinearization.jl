@@ -1,5 +1,3 @@
-# Analytic first and second derivatives of the gap.
-#
 # For a quadrature point x_q of the secondary surface and a primary facet with
 # nodes x_k (k = 1..NNa) collect the variables as y = [x_q; x_1; ...; x_NNa].
 # With ξ* the closest point projection and

@@ -148,8 +148,83 @@ function test_contact_objective_two_blocks()
     @test objective.contact_energy ≈ 0.5 * _contact_κ * (pressure / _contact_κ)^2 rtol = 1.e-5
 end
 
+# Plane strain Hertz contact of a cylinder on a block, the mesh of the
+# hertz_contact example. For a load P per unit thickness the contact
+# half-width is a = sqrt(4 P R / (π E*)) and the pressure is
+# p(x) = p0 sqrt(1 - x² / a²) with p0 = 2 P / (π a).
+function test_contact_objective_hertz()
+    mesh_file = dirname(Base.source_dir()) * "/examples/mechanics/hertz_contact/hertz_cylinder.geo"
+    R, E, ν, δ, n_steps = 1., 1., 0.3, 0.03, 4
+    E_star = E / (2. * (1. - ν^2))
+    material = Dict{String, Any}("density" => 1., "Young's modulus" => E, "Poisson's ratio" => ν)
+    physics = (;
+        block    = SolidMechanics(PlaneStrain(), LinearElastic()),
+        indenter = SolidMechanics(PlaneStrain(), LinearElastic())
+    )
+    fixed(x, t) = 0.
+    pushed(x, t) = -δ * t
+    dirichlet_bcs = [
+        DirichletBC("displ_x", fixed;  sideset_name = "block_bottom"),
+        DirichletBC("displ_y", fixed;  sideset_name = "block_bottom"),
+        DirichletBC("displ_x", fixed;  sideset_name = "block_symmetry"),
+        DirichletBC("displ_x", fixed;  sideset_name = "indenter_symmetry"),
+        DirichletBC("displ_x", fixed;  sideset_name = "indenter_top"),
+        DirichletBC("displ_y", pushed; sideset_name = "indenter_top")
+    ]
+    sim = SingleDomainSimulation(
+        QuasiStaticObjective,
+        mesh_file, joinpath(mktempdir(), "hertz.exo"),
+        TimeStepper(0., 1., n_steps), physics,
+        Dict("block" => material, "indenter" => copy(material));
+        dirichlet_bcs = dirichlet_bcs,
+        contact_pairs = [ContactPair("block_top", "indenter_arc")],
+        contact_formulation = PenaltyContact(1.e3)
+    )
+    o = Cthonios.get_objective(sim)
+    u, p = Cthonios.get_unknowns_and_parameters(sim)
+    timer = TimerOutput()
+    solver = ImplicitSolver(
+        TrustRegionSolver(o, u, p, timer), CholeskyPreconditioner(o, u, p, timer),
+        NoPredictor(o, u, p); timer = timer
+    )
+
+    # tributary length of every node on the indenter arc
+    n_sides = length(sim.mesh.sideset_sides["indenter_arc"])
+    sides = reshape(vec(sim.mesh.sideset_side_nodes["indenter_arc"]), :, n_sides)
+    nodes = unique(vec(sides))
+    tributary = Dict(n => 0. for n in nodes)
+    for side in eachcol(sides), n in side
+        tributary[n] += norm(p.coords[:, side[1]] - p.coords[:, side[end]]) / length(side)
+    end
+
+    FES.initialize!(o, u, p)
+    for _ in 1:n_steps
+        Cthonios.step!(solver, o, u, p; verbose = false)
+        @test norm(FES.gradient(o, u, p)) < 1.e-6
+
+        F = o.contact_force
+        P = -2. * sum(F[2, n] for n in nodes)
+        x = [p.coords[1, n] + p.field[1, n] for n in nodes]
+        pressure = [norm(F[:, n]) / tributary[n] for n in nodes]
+        a = sqrt(4. * P * R / (π * E_star))
+        p0 = 2. * P / (π * a)
+
+        # contact edge within an element (h = 0.005 at the contact) of a
+        @test maximum(x[pressure .> 0.]) ≈ a atol = 0.005
+
+        # pressure distribution away from the contact edge
+        interior = findall(<(0.8 * a), x)
+        @test length(interior) >= 5
+        for i in interior
+            @test pressure[i] ≈ p0 * sqrt(1. - (x[i] / a)^2) atol = 0.03 * p0
+        end
+    end
+    @test FiniteElementContainers.current_time(p.times) ≈ 1.
+end
+
 @testset "ContactObjective" begin
     test_contact_objective_requires_formulation()
     test_contact_objective_derivatives()
     test_contact_objective_two_blocks()
+    test_contact_objective_hertz()
 end
