@@ -102,7 +102,7 @@ function two_surface_problem(type_a, type_b, δ; dim = 2, n_a = 4, n_b = 3, q_de
     side_a = CM.ContactSurface(el_a, f_a; q_degree = q_a)
     side_b = CM.ContactSurface(el_b, f_b; q_degree = q_b)
     cache = CM.ContactPairCache(side_a, side_b)
-    return X, cache, area
+    return H1Field(X), cache, area
 end
 
 function fd_gradient(f, U; h = 1.e-6)
@@ -256,7 +256,7 @@ function test_search_against_brute_force(dim)
     else
         X, cache, _ = two_surface_problem(:quad4, :tri3, 0.01; dim = 3, n_a = 9, n_b = 7)
     end
-    U = 0.02 * randn(size(X))
+    U = H1Field(0.02 * randn(size(X)))
     CM.update_interactions!(cache, X, U)
     boxes_a, boxes_b = cache.boxes_a, cache.boxes_b
     overlap(p, q) = all(p.lo .<= q.up) && all(q.lo .<= p.up)
@@ -273,7 +273,7 @@ function test_flat_penetration(type_a, type_b, dim)
     κ = 1.e3
     form = CM.PenaltyContact(κ)
     X, cache, area = two_surface_problem(type_a, type_b, δ; dim = dim)
-    U = zeros(size(X))
+    U = H1Field(zeros(size(X)))
     CM.update_interactions!(cache, X, U)
     gaps = CM.contact_gaps(cache, X, U)
     @test all(isfinite, gaps)
@@ -281,7 +281,7 @@ function test_flat_penetration(type_a, type_b, dim)
     @test CM.contact_energy(form, cache, X, U) ≈ 0.5 * κ * δ^2 * area rtol = 1.e-10
 
     # force balance: equal and opposite resultants of magnitude κ δ A
-    R = zeros(size(X))
+    R = H1Field(zeros(size(X)))
     CM.assemble_contact_vector!(R, form, cache, X, U)
     n_a = size(X, 2) - length(unique(cache.side_b.facets))
     R_a = vec(sum(R[:, 1:n_a], dims = 2))
@@ -295,7 +295,7 @@ function test_flat_penetration(type_a, type_b, dim)
     gaps = CM.contact_gaps(cache, X, U)
     @test all(g -> isapprox(g, δ; atol = 1.e-12), gaps)
     @test CM.contact_energy(form, cache, X, U) == 0.
-    R = zeros(size(X))
+    R = H1Field(zeros(size(X)))
     CM.assemble_contact_vector!(R, form, cache, X, U)
     @test norm(R) == 0.
     @test iszero(CM.contact_stiffness(form, cache, X, U))
@@ -305,11 +305,11 @@ function test_derivatives(type_a, type_b, dim)
     Random.seed!(42)
     form = CM.PenaltyContact(1.e2)
     X, cache, _ = two_surface_problem(type_a, type_b, 0.02; dim = dim, n_a = 3, n_b = 2)
-    U = 2.e-3 * randn(size(X))
+    U = H1Field(2.e-3 * randn(size(X)))
     CM.update_interactions!(cache, X, U)
     energy(u) = CM.contact_energy(form, cache, X, u)
     function residual(u)
-        R = zeros(size(X))
+        R = H1Field(zeros(size(X)))
         CM.assemble_contact_vector!(R, form, cache, X, u)
         return vec(R)
     end
@@ -321,8 +321,8 @@ function test_derivatives(type_a, type_b, dim)
     @test Matrix(K) ≈ Matrix(K)' rtol = 1.e-10
     @test Matrix(K) ≈ fd_jacobian(residual, U) rtol = 1.e-6
 
-    V = randn(size(X))
-    Hv = zeros(size(X))
+    V = H1Field(randn(size(X)))
+    Hv = H1Field(zeros(size(X)))
     CM.assemble_contact_matrix_action!(Hv, form, cache, X, U, V)
     @test vec(Hv) ≈ K * vec(V) rtol = 1.e-10
 end
@@ -330,8 +330,8 @@ end
 # facet normals of mesh sidesets point out of the (convex) domain
 function test_mesh_surface_normals(mesh_file)
     mesh = UnstructuredMesh(mesh_file)
-    X = mesh.nodal_coords
-    U = zero(X)
+    X = H1Field(mesh.nodal_coords)
+    U = H1Field(zero(X))
     center = vec(sum(X, dims = 2)) / size(X, 2)
     for sset in keys(mesh.sideset_sides)
         surf = CM.ContactSurface(mesh, sset)
@@ -355,7 +355,7 @@ function test_two_block_mesh()
     cache = caches.contact_pair_interface_bottom_interface_top
     @test CM.spatial_dimension(cache) == 2
 
-    U = zeros(size(X))
+    U = H1Field(zeros(size(X)))
     CM.update_interactions!(caches, X, U)
     gaps = CM.contact_gaps(cache, X, U)
     @test all(isfinite, gaps)
@@ -387,7 +387,7 @@ function test_two_block_mesh()
     @test E ≈ expected
     @test E > 0.
 
-    R = zeros(size(X))
+    R = H1Field(zeros(size(X)))
     CM.assemble_contact_vector!(R, form, caches, X, U)
     @test vec(sum(R, dims = 2)) ≈ zeros(2) atol = 1.e-10 * norm(R)
     # the bottom block is pushed down and the top block up

@@ -10,11 +10,8 @@ struct ContactSurface{
     Q <: SurfaceQuadrature,
     IM <: AbstractMatrix{<:Integer}
 }
-    "static interpolation of a facet"
     basis::B
-    "quadrature rule used when this surface is the secondary (integrated) side"
     quadrature::Q
-    "node ids of each facet, `num_nodes_per_facet x num_facets`, in the surface element's node order"
     facets::IM
 end
 
@@ -125,5 +122,5 @@ Current coordinates of the nodes of facet `f` as an `ND x NN` static matrix.
 function facet_coordinates(surf::ContactSurface, X, U, f::Integer)
     ND = spatial_dimension(surf)
     NN = num_surface_nodes(surf.basis)
-    return facet_coordinates(surf.facets, _flat(X), _flat(U), f, Val(ND), Val(NN))
+    return facet_coordinates(surf.facets, X.data, U.data, f, Val(ND), Val(NN))
 end

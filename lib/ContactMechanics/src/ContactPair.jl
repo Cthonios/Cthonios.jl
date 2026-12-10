@@ -33,21 +33,13 @@ struct ContactPairCache{
     IV <: AbstractVector{<:Integer},
     BV <: AbstractVector{<:BBox}
 }
-    "primary surface"
     side_a::SA
-    "secondary surface"
     side_b::SB
-    "candidate primary facets for each secondary facet, `max_neighbors x num_facets(side_b)`"
     interactions::IM
-    "number of candidates found for each secondary facet"
     num_interactions::IV
-    "bounding boxes of the primary facets"
     boxes_a::BV
-    "bounding boxes of the secondary facets"
     boxes_b::BV
-    "bounding boxes are grown by this fraction of their largest extent before the search"
     search_tolerance::Float64
-    "a projection is accepted only if its tangential offset is below this fraction of the primary facet size"
     projection_tolerance::Float64
 end
 

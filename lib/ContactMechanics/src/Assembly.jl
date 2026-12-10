@@ -17,10 +17,6 @@
 # short vector y = [x_q; x_a] and mapped back to the facet dofs with the shape
 # function values N_i(ξ_q). Every kernel below works on CPUs and GPUs alike.
 
-_flat(A::FiniteElementContainers.AbstractField) = A.data
-_flat(A::AbstractVector) = A
-_flat(A::AbstractArray) = vec(A)
-
 @inline function _shares_node(facets_a, a, facets_b, b, ::Val{NNa}, ::Val{NNb}) where {NNa, NNb}
     shared = false
     for i in 1:NNa
@@ -285,11 +281,11 @@ _kernel_args(cache::ContactPairCache) = (
 
 _ndrange(cache::ContactPairCache) = (num_quadrature_points(cache.side_b), num_facets(cache.side_b))
 
-function _check_fields(cache::ContactPairCache, Xf, Uf)
-    if length(Xf) != length(Uf)
+function _check_fields(cache::ContactPairCache, X::H1Field, U::H1Field)
+    if size(X) != size(U)
         throw(DimensionMismatch("X and U have different sizes"))
     end
-    if length(Xf) % spatial_dimension(cache) != 0
+    if length(X) % spatial_dimension(cache) != 0
         throw(DimensionMismatch("Field length is not a multiple of the spatial dimension"))
     end
 end
@@ -302,13 +298,12 @@ Signed gap at every quadrature point of the secondary surface,
 Uses the candidates of the last [`update_interactions!`](@ref).
 """
 function contact_gaps(cache::ContactPairCache, X, U)
-    Xf, Uf = _flat(X), _flat(U)
-    _check_fields(cache, Xf, Uf)
-    backend = KA.get_backend(Uf)
-    gaps = KA.allocate(backend, eltype(Uf), _ndrange(cache)...)
+    _check_fields(cache, X, U)
+    backend = KA.get_backend(U)
+    gaps = KA.allocate(backend, eltype(U), _ndrange(cache))
     num_facets(cache.side_b) == 0 && return gaps
     _gap_kernel!(backend)(
-        gaps, _kernel_args(cache)..., Xf, Uf, cache.projection_tolerance;
+        gaps, _kernel_args(cache)..., X, U, cache.projection_tolerance;
         ndrange = _ndrange(cache)
     )
     KA.synchronize(backend)
@@ -322,13 +317,12 @@ configuration `X + U`. Uses the candidates of the last
 [`update_interactions!`](@ref).
 """
 function contact_energy(form::AbstractContactFormulation, cache::ContactPairCache, X, U)
-    Xf, Uf = _flat(X), _flat(U)
-    _check_fields(cache, Xf, Uf)
-    num_facets(cache.side_b) == 0 && return zero(eltype(Uf))
-    backend = KA.get_backend(Uf)
-    E = KA.zeros(backend, eltype(Uf), _ndrange(cache)...)
+    _check_fields(cache, X, U)
+    num_facets(cache.side_b) == 0 && return zero(eltype(U))
+    backend = KA.get_backend(U)
+    E = KA.zeros(backend, eltype(U), _ndrange(cache)...)
     _energy_kernel!(backend)(
-        E, form, _kernel_args(cache)..., Xf, Uf, cache.projection_tolerance;
+        E, form, _kernel_args(cache)..., X, U, cache.projection_tolerance;
         ndrange = _ndrange(cache)
     )
     KA.synchronize(backend)
@@ -336,7 +330,7 @@ function contact_energy(form::AbstractContactFormulation, cache::ContactPairCach
 end
 
 function contact_energy(form::AbstractContactFormulation, caches::NamedTuple, X, U)
-    return sum(cache -> contact_energy(form, cache, X, U), values(caches); init = zero(eltype(_flat(U))))
+    return sum(cache -> contact_energy(form, cache, X, U), values(caches); init = zero(eltype(U)))
 end
 
 """
@@ -345,13 +339,12 @@ Add the gradient of the contact energy with respect to `U` (the contact
 residual / internal force) to `R`, which has the layout of `U`.
 """
 function assemble_contact_vector!(R, form::AbstractContactFormulation, cache::ContactPairCache, X, U)
-    Xf, Uf, Rf = _flat(X), _flat(U), _flat(R)
-    _check_fields(cache, Xf, Uf)
-    length(Rf) == length(Uf) || throw(DimensionMismatch("R and U have different sizes"))
+    _check_fields(cache, X, U)
+    size(R) == size(U) || throw(DimensionMismatch("R and U have different sizes"))
     num_facets(cache.side_b) == 0 && return R
-    backend = KA.get_backend(Uf)
+    backend = KA.get_backend(U)
     _residual_kernel!(backend)(
-        Rf, form, _kernel_args(cache)..., Xf, Uf, cache.projection_tolerance;
+        R.data, form, _kernel_args(cache)..., X, U, cache.projection_tolerance;
         ndrange = _ndrange(cache)
     )
     KA.synchronize(backend)
@@ -373,14 +366,13 @@ Add the action of the contact stiffness (Hessian of the contact energy) on
 function assemble_contact_matrix_action!(
     Hv, form::AbstractContactFormulation, cache::ContactPairCache, X, U, V
 )
-    Xf, Uf, Vf, Hvf = _flat(X), _flat(U), _flat(V), _flat(Hv)
-    _check_fields(cache, Xf, Uf)
-    length(Vf) == length(Uf) || throw(DimensionMismatch("V and U have different sizes"))
-    length(Hvf) == length(Uf) || throw(DimensionMismatch("Hv and U have different sizes"))
+    _check_fields(cache, X, U)
+    size(V) == size(U) || throw(DimensionMismatch("V and U have different sizes"))
+    size(Hv) == size(U) || throw(DimensionMismatch("Hv and U have different sizes"))
     num_facets(cache.side_b) == 0 && return Hv
-    backend = KA.get_backend(Uf)
+    backend = KA.get_backend(U)
     _matrix_action_kernel!(backend)(
-        Hvf, form, _kernel_args(cache)..., Xf, Uf, Vf, cache.projection_tolerance;
+        Hv.data, form, _kernel_args(cache)..., X, U, V, cache.projection_tolerance;
         ndrange = _ndrange(cache)
     )
     KA.synchronize(backend)
@@ -403,19 +395,18 @@ Contact stiffness in coordinate format: `(I, J, V)` arrays on the backend of
 zeros at `(1, 1)`). Dof `k` of node `n` has index `(n - 1) * ND + k`.
 """
 function contact_stiffness_coo(form::AbstractContactFormulation, cache::ContactPairCache, X, U)
-    Xf, Uf = _flat(X), _flat(U)
-    _check_fields(cache, Xf, Uf)
-    backend = KA.get_backend(Uf)
+    _check_fields(cache, X, U)
+    backend = KA.get_backend(U)
     ND = spatial_dimension(cache)
     L = ND * (num_nodes_per_facet(cache.side_a) + num_nodes_per_facet(cache.side_b))
     NQ, NF = _ndrange(cache)
     n = NQ * NF * L * L
     Is = KA.allocate(backend, Int, n)
     Js = KA.allocate(backend, Int, n)
-    Vs = KA.allocate(backend, eltype(Uf), n)
+    Vs = KA.allocate(backend, eltype(U), n)
     NF == 0 && return Is, Js, Vs
     _stiffness_coo_kernel!(backend)(
-        Is, Js, Vs, form, _kernel_args(cache)..., Xf, Uf, cache.projection_tolerance;
+        Is, Js, Vs, form, _kernel_args(cache)..., X, U, cache.projection_tolerance;
         ndrange = (NQ, NF)
     )
     KA.synchronize(backend)
@@ -437,8 +428,8 @@ function contact_stiffness(
     form::AbstractContactFormulation,
     caches::Union{NamedTuple, Tuple}, X, U
 )
-    n_dofs = length(_flat(U))
-    T = eltype(_flat(U))
+    n_dofs = length(U)
+    T = eltype(U)
     Is, Js, Vs = Int[], Int[], T[]
     for cache in values(caches)
         I_c, J_c, V_c = contact_stiffness_coo(form, cache, X, U)

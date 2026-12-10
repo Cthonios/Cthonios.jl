@@ -70,8 +70,7 @@ Returns the number of secondary facets whose candidates did not all fit in
 `max_neighbors` (a warning is printed when this is nonzero).
 """
 function update_interactions!(cache::ContactPairCache, X, U)
-    Xf, Uf = _flat(X), _flat(U)
-    if length(Xf) != length(Uf)
+    if size(X) != size(U)
         throw(DimensionMismatch("X and U have different sizes"))
     end
     interactions, num_interactions = cache.interactions, cache.num_interactions
@@ -82,8 +81,8 @@ function update_interactions!(cache::ContactPairCache, X, U)
         return 0
     end
 
-    _facet_bounding_boxes!(cache.boxes_a, cache.side_a, Xf, Uf, cache.search_tolerance)
-    _facet_bounding_boxes!(cache.boxes_b, cache.side_b, Xf, Uf, cache.search_tolerance)
+    _facet_bounding_boxes!(cache.boxes_a, cache.side_a, X.data, U.data, cache.search_tolerance)
+    _facet_bounding_boxes!(cache.boxes_b, cache.side_b, X.data, U.data, cache.search_tolerance)
 
     bvh_a = BVH(cache.boxes_a, BBox{Float64})
     bvh_b = BVH(cache.boxes_b, BBox{Float64})

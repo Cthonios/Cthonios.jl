@@ -11,7 +11,6 @@ the reference configuration.
 $(TYPEDFIELDS)
 """
 struct PenaltyContact{T <: Number} <: AbstractContactFormulation
-    "penalty parameter (force / length^3 in 3D, force / length^2 per unit thickness in 2D)"
     penalty::T
 end
 
