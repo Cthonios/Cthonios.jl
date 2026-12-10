@@ -32,10 +32,6 @@ The unit triangle `ξ ≥ 0, η ≥ 0, ξ + η ≤ 1`: the reference domain of a
 """
 struct TriangleDomain <: AbstractParametricDomain end
 
-parametric_dimension(::IntervalDomain) = 1
-parametric_dimension(::SquareDomain) = 2
-parametric_dimension(::TriangleDomain) = 2
-
 @inline centroid(d::IntervalDomain) = SVector{1, Float64}(0.5 * (d.lo + d.hi))
 @inline centroid(::SquareDomain) = SVector{2, Float64}(0., 0.)
 @inline centroid(::TriangleDomain) = SVector{2, Float64}(1. / 3., 1. / 3.)
@@ -158,8 +154,10 @@ function Base.show(io::IO, b::SurfaceBasis{PD, NN, NM}) where {PD, NN, NM}
     print(io, "SurfaceBasis{PD = $PD, NN = $NN, NM = $NM}($(typeof(b.domain)))")
 end
 
-_domain(el::ReferenceFiniteElements.AbstractEdge) =
-    ReferenceFiniteElements._is_shifted(el) ? IntervalDomain(0., 1.) : IntervalDomain(-1., 1.)
+function _domain(el::ReferenceFiniteElements.AbstractEdge)
+    V = ReferenceFiniteElements.vertex_coordinates(el)
+    return IntervalDomain(V[1, 1], V[1, 2])
+end
 _domain(::ReferenceFiniteElements.AbstractQuad) = SquareDomain()
 _domain(::ReferenceFiniteElements.AbstractTri) = TriangleDomain()
 _domain(el) = throw(ArgumentError("Unsupported contact surface element $el"))
@@ -207,33 +205,25 @@ _eval_monomial(e, ξ) = prod(ξ[d]^e[d] for d in eachindex(ξ))
 
 """
 $(TYPEDSIGNATURES)
-Reference coordinates of the nodes of a facet with `nn` nodes in Exodus side
+Reference coordinates of the nodes of the facet element `el` in Exodus side
 order (vertices, then edge nodes, then face nodes), or `nothing` when the
 layout is not known.
 """
-function exodus_node_coordinates(d::IntervalDomain, nn::Int)
-    nn < 2 && return nothing
-    interior = range(d.lo, d.hi, length = nn)[2:end - 1]
-    return [SVector{1, Float64}(x) for x in vcat(d.lo, d.hi, interior)]
+function exodus_node_coordinates(el::Edge{Lagrange})
+    return [SVector{1, Float64}(x) for x in eachcol(ReferenceFiniteElements.dof_coordinates(el))]
 end
 
-function exodus_node_coordinates(::SquareDomain, nn::Int)
-    corners = [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)]
-    mids = [(0., -1.), (1., 0.), (0., 1.), (-1., 0.)]
-    coords = nn == 4 ? corners :
-             nn == 8 ? vcat(corners, mids) :
-             nn == 9 ? vcat(corners, mids, [(0., 0.)]) : nothing
-    return coords === nothing ? nothing : [SVector{2, Float64}(c) for c in coords]
+function exodus_node_coordinates(el::ReferenceFiniteElements.AbstractFace)
+    V = [SVector{2, Float64}(v[1], v[2]) for v in eachcol(ReferenceFiniteElements.vertex_coordinates(el))]
+    mids = [(V[a] + V[b]) / 2 for (a, b) in eachcol(ReferenceFiniteElements.edge_vertices(el))]
+    nn = ReferenceFiniteElements.num_cell_dofs(el)
+    nn == length(V) && return V
+    nn == length(V) + length(mids) && return vcat(V, mids)
+    nn == length(V) + length(mids) + 1 && return vcat(V, mids, [sum(V) / length(V)])
+    return nothing
 end
 
-function exodus_node_coordinates(::TriangleDomain, nn::Int)
-    vertices = [(0., 0.), (1., 0.), (0., 1.)]
-    mids = [(0.5, 0.), (0.5, 0.5), (0., 0.5)]
-    coords = nn == 3 ? vertices :
-             nn == 6 ? vcat(vertices, mids) :
-             nn == 7 ? vcat(vertices, mids, [(1. / 3., 1. / 3.)]) : nothing
-    return coords === nothing ? nothing : [SVector{2, Float64}(c) for c in coords]
-end
+exodus_node_coordinates(_) = nothing
 
 """
 $(TYPEDSIGNATURES)
@@ -249,7 +239,7 @@ uses internally.
 """
 function SurfaceBasis(el::ReferenceFiniteElements.AbstractElementType)
     dom = _domain(el)
-    PD = parametric_dimension(dom)
+    PD = ReferenceFiniteElements.dimension(el)
     NN = ReferenceFiniteElements.num_cell_dofs(el)
     p = max(polynomial_degree(el), 1)
 
@@ -265,7 +255,7 @@ function SurfaceBasis(el::ReferenceFiniteElements.AbstractElementType)
         if norm(C * M - N, Inf) < 1.e-10
             # change to the nodal basis at the Exodus node locations:
             # with A[i, j] = N_i(ξ_j) the nodal basis is A^{-1} N
-            nodes = exodus_node_coordinates(dom, NN)
+            nodes = exodus_node_coordinates(el)
             if nodes !== nothing
                 A = C * [_eval_monomial(view(exps, :, m), ξ) for m in 1:NM, ξ in nodes]
                 if cond(A) > 1.e8

@@ -139,7 +139,7 @@ end
 function test_surface_basis(el)
     basis = CM.SurfaceBasis(el)
     dom = basis.domain
-    nodes = CM.exodus_node_coordinates(dom, CM.num_surface_nodes(basis))
+    nodes = CM.exodus_node_coordinates(el)
     rfe_values(ξ) = ReferenceFiniteElements.shape_function_value(el, CM._rfe_point(dom, ξ))
     # nodal at the Exodus node locations
     for (j, ξ) in enumerate(nodes)
