@@ -32,8 +32,10 @@ timer(P::T) where T <: AbstractPreconditioner = P.timer
 $(TYPEDEF)
 $(TYPEDFIELDS)
 """
-struct CholeskyPreconditioner{P} <: AbstractPreconditioner
+mutable struct CholeskyPreconditioner{P, M} <: AbstractPreconditioner
   preconditioner::P
+  matrix::M
+  shift::Float64
   timer::TimerOutput
 end
 
@@ -44,25 +46,34 @@ function CholeskyPreconditioner(obj::AbstractObjective, u, p, timer = TimerOutpu
   @timeit timer "CholeskyPreconditioner - setup" begin
     H = hessian(obj, u, p) |> Symmetric
     P = cholesky(H)
+    M = copy(parent(H))
   end
-  return CholeskyPreconditioner{typeof(P)}(P, timer)
+  return CholeskyPreconditioner{typeof(P), typeof(M)}(P, M, 0.0, timer)
 end
 
 """
 $(TYPEDSIGNATURES)
 """
 function LinearAlgebra.ldiv!(y, P::CholeskyPreconditioner, v)
-  y .= P.preconditioner \ v
+  ldiv!(y, P.preconditioner, v)
+  return nothing
+end
 
-  # below doesn't work. I guess we just have to accept these allocations
-  # ldiv!(y, P.preconditioner.L, v)
-  # ldiv!(y, P.preconditioner.L')
+"""
+$(TYPEDSIGNATURES)
+``y = (H + sI) v``, the operator whose inverse `ldiv!` applies.
+"""
+function LinearAlgebra.mul!(y, P::CholeskyPreconditioner, v)
+  mul!(y, P.matrix, v)
+  y .+= P.shift .* v
   return nothing
 end
 
 function update_preconditioner!(P::CholeskyPreconditioner, obj, u, p; verbose = false)
   @timeit timer(P) "CholeskyPreconditioner - update_preconditioner!" begin
     H = hessian(obj, u, p) |> Symmetric
+    # hessian may return assembler storage
+    P.matrix = copy(parent(H))
     attempt = 1
     while attempt < 10
       if verbose
@@ -71,12 +82,11 @@ function update_preconditioner!(P::CholeskyPreconditioner, obj, u, p; verbose = 
       try
         if attempt == 1
           cholesky!(P.preconditioner, H)
+          P.shift = 0.0
         else
           shift = 10.0^(-5 + attempt)
           cholesky!(P.preconditioner, H; shift=shift)
-
-          # below might be more correct but seems to make column buckling fail
-          # cholesky!(P.preconditioner, H + Diagonal(shift .* abs(diag(H))))
+          P.shift = shift
         end
         return nothing
       catch e
@@ -104,6 +114,11 @@ end
 
 function LinearAlgebra.ldiv!(y, P::JacobiPreconditioner, x)
   @. y = P.inv_diag * x
+  return nothing
+end
+
+function LinearAlgebra.mul!(y, P::JacobiPreconditioner, x)
+  @. y = x / P.inv_diag
   return nothing
 end
 
@@ -156,8 +171,9 @@ end
 $(TYPEDEF)
 $(TYPEDFIELDS)
 """
-struct LUPreconditioner{P} <: AbstractPreconditioner
+mutable struct LUPreconditioner{P, M} <: AbstractPreconditioner
   preconditioner::P
+  matrix::M
   timer::TimerOutput
 end
 
@@ -168,22 +184,25 @@ function LUPreconditioner(obj::AbstractObjective, u, p, timer = TimerOutput())
   @timeit timer "LUPreconditioner - setup" begin
     H = hessian(obj, u, p)
     P = lu(H)
+    M = copy(H)
   end
-  return LUPreconditioner{typeof(P)}(P, timer)
+  return LUPreconditioner{typeof(P), typeof(M)}(P, M, timer)
 end
 
 """
 $(TYPEDSIGNATURES)
 """
 function LinearAlgebra.ldiv!(y, P::LUPreconditioner, v)
-  y .= P.preconditioner \ v
+  ldiv!(y, P.preconditioner, v)
   return nothing
 end
 
+LinearAlgebra.mul!(y, P::LUPreconditioner, v) = mul!(y, P.matrix, v)
 
 function update_preconditioner!(P::LUPreconditioner, objective, u, p; verbose = false)
   @timeit timer(P) "LUPreconditioner - update_preconditioner!" begin
     H = hessian(objective, u, p)
+    P.matrix = copy(H)
     lu!(P.preconditioner, H)
   end
   return nothing
@@ -199,6 +218,11 @@ end
 
 function LinearAlgebra.ldiv!(y, P::NoPreconditioner, v)
   ldiv!(y, I, v)
+  return nothing
+end
+
+function LinearAlgebra.mul!(y, P::NoPreconditioner, v)
+  copyto!(y, v)
   return nothing
 end
 

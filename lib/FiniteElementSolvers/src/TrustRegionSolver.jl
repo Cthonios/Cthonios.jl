@@ -1,225 +1,3 @@
-# TODO
-# make not global ASAP
-const negCurveString = "neg curve"
-const boundaryString = "boundary"
-const interiorString = "interior"
-
-
-struct CauchyPoint{RV <: AbstractArray{<:Number, 1}}
-    cauchy_point::RV
-    timer::TimerOutput
-end
-
-function calculate!(
-    cauchy_point::CauchyPoint, 
-    objective,
-    Uu,
-    p,
-    g, 
-    hess_vec_func,
-    mult_by_approx_hessian,
-    tr_size
-)
-    @timeit cauchy_point.timer "Cauchy Point" begin
-        cp = cauchy_point.cauchy_point
-        Kg = hvp(objective, Uu, g, p)
-        # Kg = hess_vec_func(g)
-        gKg = dot(g, Kg)
-        if gKg > 0
-            alpha = -dot(g, g) / gKg
-            # @time copyto!(cp, alpha .* g)
-            cp .= alpha .* g
-            cp_norm_sq = dot(cp, mult_by_approx_hessian(cp))
-        else
-            # cauchyPoint =  -g * (tr_size / sqrt.(dot(g, mult_by_approx_hessian(g))))
-            copyto!(cp, -g * (tr_size / sqrt.(dot(g, mult_by_approx_hessian(g)))))
-            cp_norm_sq = tr_size * tr_size
-            @warn "negative curvature unpreconditioned cauchy point direction found."
-        end
-
-        return cp_norm_sq
-    end
-end
-
-struct DogLegStep{RV <: AbstractArray{<:Number, 1}}
-    d::RV
-    result::RV
-    timer::TimerOutput
-end
-
-function preconditioned_project_to_boundary!(r, z, d, tr_size, zz, mult_by_approx_hessian)
-    Pd = mult_by_approx_hessian(d)
-    dd = dot(d, Pd)
-    zd = dot(z, Pd)
-    tau = (sqrt((tr_size^2 - zz) * dd + zd^2) - zd) / dd
-    r .= z .+ tau .* d
-    return nothing
-end
-
-function solve!(dogleg::DogLegStep, cp, newton_p, tr_size, mat_mul)
-    @timeit dogleg.timer "DogLegStep - solve!" begin
-        cp = cp.cauchy_point
-        cc = dot(cp, mat_mul(cp))
-        nn = dot(newton_p, mat_mul(newton_p))
-        tt = tr_size * tr_size
-        
-        if cc >= tt #return cauchy point if it extends outside the tr
-            dogleg.result .= cp .* sqrt(tt / cc)
-            return dogleg.result
-        end
-    
-        if cc > nn # return cauchy point?  seems the preconditioner was not accurate?
-            @warn "cp outside newton, preconditioner likely inaccurate"
-            return cp
-        end
-    
-        if nn > tt # on the dogleg (we have nn >= cc, and tt >= cc)
-            dogleg.d .= newton_p .- cp
-            preconditioned_project_to_boundary!(
-                dogleg.result,
-                cp,
-                dogleg.d,
-                tr_size,
-                cc,
-                mat_mul
-            )
-            return dogleg.result
-        end
-    end
-    copyto!(dogleg.result, newton_p)
-    return dogleg.result
-end
-
-struct TrustRegionModelProblem{RV <: AbstractArray{<:Number, 1}}
-    cp::RV
-    d::RV
-    Pr::RV
-    z::RV
-    zNp1::RV
-    zOut::RV
-    timer::TimerOutput
-end
-
-function cg_inner_products_preconditioned(alpha, beta, zd, dd, rPr, z, d)
-    # recurrence formulas from Gould et al. doi:10.1137/S1052623497322735
-    zd = beta * (zd + alpha * dd)
-    dd = rPr + beta * beta * dd
-    return zd, dd
-end
-  
-function cg_inner_products_unpreconditioned(alpha, beta, zd, dd, rPr, z, d)
-    zd = dot(z, d)
-    dd = dot(d, d)
-    return zd, dd
-end
-  
-function preconditioned_project_to_boundary(z, d, trSize, zz, mult_by_approx_hessian)
-    # find tau s.t. (z + tau*d)^2 = trSize^2
-    Pd = mult_by_approx_hessian(d)
-    dd = dot(d, Pd)
-    zd = dot(z, Pd)
-    tau = (sqrt((trSize^2 - zz) * dd + zd^2) - zd) / dd
-    # is it ever better to choose the - sqrt() branch?
-    return z + tau * d
-end
-  
-function project_to_boundary_with_coefs!(r, z, d, tr_size, zz, zd, dd)
-    tau = (sqrt((tr_size^2 - zz) * dd + zd^2) - zd) / dd
-    r .= z .+ tau .* d
-    return nothing
-end
-
-function update_step_length_squared(alpha, zz, zd, dd)
-    return zz + 2 * alpha * zd + alpha * alpha * dd
-end
-
-function minimize!(
-    model_problem::TrustRegionModelProblem,
-    x, r, P, hess_vec_func, tr_size, settings
-)
-    @timeit model_problem.timer "Model Problem" begin
-        cp = model_problem.cp
-        d = model_problem.d
-        Pr = model_problem.Pr
-        z = model_problem.z
-        zNp1 = model_problem.zNp1
-
-        fill!(z, zero(eltype(x))) # z = 0. * x
-        zz = 0.
-
-        cg_inexact_rel_tol = settings.cg_inexact_solve_ratio
-        cg_tol_sq = max(settings.cg_tol^2, cg_inexact_rel_tol * cg_inexact_rel_tol * dot(r, r))
-        if dot(r, r) < cg_tol_sq
-            return z, z, interiorString, 0
-            return nothing
-        end
-
-        ldiv!(Pr, P, r)
-        copyto!(d, -Pr)
-        copyto!(cp, -Pr)
-        rPr = dot(r, Pr)
-
-        zz = 0.0
-        zd = 0.0
-
-        if settings.use_preconditioned_inner_product_for_cg
-            dd = rPr
-            cg_inner_products = cg_inner_products_preconditioned
-        else
-            dd = dot(d, d)
-            cg_inner_products = cg_inner_products_unpreconditioned
-        end
-
-        # begin cg iters
-        for i in 1:settings.max_cg_iters
-            curvature = dot(d, hess_vec_func(d))
-            alpha = rPr / curvature
-                
-            # zNp1 = z + alpha*d
-            zNp1 .= z .+ alpha .* d
-            zzNp1 = update_step_length_squared(alpha, zz, zd, dd)
-        
-            if curvature <= 0
-                # zOut = project_to_boundary_with_coefs(z, d, tr_size,
-                #                                       zz, zd, dd)
-                zOut = model_problem.zOut
-                project_to_boundary_with_coefs!(zOut, z, d, tr_size, zz, zd, dd)
-                return zOut, cp, negCurveString, i
-            end
-            if zzNp1 > tr_size^2
-                zOut = model_problem.zOut
-                # zOut = project_to_boundary_with_coefs(z, d, tr_size,
-                #                                       zz, zd, dd)
-                project_to_boundary_with_coefs!(zOut, z, d, tr_size, zz, zd, dd)
-                return zOut, cp, boundaryString, i
-            end
-            # z = zNp1 # z + alpha*d
-            copyto!(z, zNp1)
-            
-            r += alpha * hess_vec_func(d)
-            # r .= r .+ alpha .* hess_vec_func(d)
-            
-            # Pr = P \ r
-            ldiv!(Pr, P, r)
-            rPrNp1 = dot(r, Pr)
-              
-            if dot(r, r) < cg_tol_sq
-                return z, cp, interiorString, i
-            end
-            beta = rPrNp1 / rPr
-            rPr = rPrNp1
-            # d = -Pr + beta*d
-            # copyto!(d, -Pr + beta * d)
-            d .= -Pr .+ beta .* d
-        
-            zz = zzNp1
-            zd, dd = cg_inner_products(alpha, beta, zd, dd, rPr, z, d)
-        end
-    end
-
-    return z, cp, interiorString * "_", settings.max_cg_iters
-end
-
 """
 $(TYPEDFIELDS)
 """
@@ -233,7 +11,7 @@ Base.@kwdef mutable struct TrustRegionSolverSettings #<: NonlinearSolverSettings
     tol::Float64                                  = 1.e-8
     max_cg_iters::Int64                           = 50
     max_cumulative_cg_iters::Int64                = 1000
-    cg_tol::Float64                               = 0.2e-9
+    cg_tol::Float64                               = 0.2 * tol
     cg_inexact_solve_ratio::Float64               = 1e-5
     tr_size::Float64                              = 2.0
     min_tr_size::Float64                          = 1e-8
@@ -253,19 +31,28 @@ function Base.show(io::IO, settings::TrustRegionSolverSettings)
   print(io, "\n")
 end
 
-function is_on_boundary(stepType)
-    return stepType==boundaryString || stepType==negCurveString
-end
-
+"""
+$(TYPEDEF)
+Steihaug-Toint trust region solver with a dogleg between the Cauchy point and
+the truncated preconditioned CG point. With `use_preconditioned_inner_product_for_cg`
+the trust region is measured in the norm ``\\|z\\|_M = \\sqrt{z^T M z}`` of the
+matrix ``M`` the preconditioner approximates, otherwise in the Euclidean norm.
+$(TYPEDFIELDS)
+"""
 struct TrustRegionSolver{
     RV <: AbstractArray{<:Number, 1},
     Objective
 }
-    cauchy_point::CauchyPoint{RV}
-    dogleg_step::DogLegStep{RV}
-    model_problem::TrustRegionModelProblem{RV}
-    "gradient at the accepted iterate"
-    gradient::RV
+    g::RV
+    y::RV
+    model_res::RV
+    cauchy_point::RV
+    z::RV
+    r::RV
+    Pr::RV
+    d::RV
+    step::RV
+    Mv::RV
     objective::Objective
     settings::TrustRegionSolverSettings
     timer::TimerOutput
@@ -278,60 +65,153 @@ function TrustRegionSolver(
 )
     @timeit timer "TrustRegionSolver - setup" begin
         settings = TrustRegionSolverSettings(; kwargs...)
-        cauchy_point = CauchyPoint(
-            create_unknowns(objective), 
-            timer
-        )
-        dogleg_step = DogLegStep(
-            create_unknowns(objective),
-            create_unknowns(objective),
-            timer
-        )
-        model_problem = TrustRegionModelProblem(
-            create_unknowns(objective),
-            create_unknowns(objective),
-            create_unknowns(objective),
-            create_unknowns(objective),
-            create_unknowns(objective),
-            create_unknowns(objective),
-            timer
-        )
-        g = create_unknowns(objective)
+        vs = ntuple(_ -> create_unknowns(objective), 10)
     end
-
-    return TrustRegionSolver(
-        cauchy_point, dogleg_step, model_problem, g,
-        objective,
-        settings, timer
-    )
+    return TrustRegionSolver(vs..., objective, settings, timer)
 end
 
-function is_converged(solver::TrustRegionSolver, objective, x, realO, modelO, realRes, modelRes, cgIters, trSize)
+_is_on_boundary(step_type::Symbol) = step_type == :boundary || step_type == :neg_curve
+
+# ||v||^2 in the trust region norm, leaves M v in solver.Mv
+function _tr_norm_sq(solver::TrustRegionSolver, P, v)
+    if solver.settings.use_preconditioned_inner_product_for_cg
+        mul!(solver.Mv, P, v)
+        return dot(v, solver.Mv)
+    end
+    return dot(v, v)
+end
+
+# tau >= 0 with ||z + tau d|| = Δ given zz = z⋅z, zd = z⋅d, dd = d⋅d
+_boundary_tau(tr_size, zz, zd, dd) = (sqrt((tr_size^2 - zz) * dd + zd^2) - zd) / dd
+
+# steepest descent minimizer of the quadratic model, returns its squared norm
+function _cauchy_point!(solver::TrustRegionSolver, objective, Uu, p, P, tr_size)
+    @timeit solver.timer "Cauchy Point" begin
+        g, cp = solver.g, solver.cauchy_point
+        gHg = dot(g, hvp(objective, Uu, g, p))
+        if gHg > 0
+            cp .= (-dot(g, g) / gHg) .* g
+            return _tr_norm_sq(solver, P, cp)
+        end
+        @warn "negative curvature unpreconditioned cauchy point direction found."
+        cp .= (-tr_size / sqrt(_tr_norm_sq(solver, P, g))) .* g
+        return tr_size * tr_size
+    end
+end
+
+# Steihaug-Toint truncated CG on g⋅z + z⋅H z / 2, leaves the result in solver.z.
+# The M-norm recurrences for z⋅Mz, z⋅Md and d⋅Md are from Gould et al.,
+# doi:10.1137/S1052623497322735
+function _steihaug_cg!(solver::TrustRegionSolver, objective, Uu, p, P, tr_size)
+    @timeit solver.timer "Model Problem" begin
+        settings = solver.settings
+        z, r, Pr, d = solver.z, solver.r, solver.Pr, solver.d
+        preconditioned_norm = settings.use_preconditioned_inner_product_for_cg
+
+        fill!(z, zero(eltype(z)))
+        copyto!(r, solver.g)
+        rr = dot(r, r)
+        cg_tol_sq = max(settings.cg_tol^2, settings.cg_inexact_solve_ratio^2 * rr)
+        if rr < cg_tol_sq
+            return :interior, 0
+        end
+
+        ldiv!(Pr, P, r)
+        d .= .-Pr
+        rPr = dot(r, Pr)
+
+        zz = zero(rPr)
+        zd = zero(rPr)
+        dd = preconditioned_norm ? rPr : dot(d, d)
+
+        for i in 1:settings.max_cg_iters
+            # hvp returns objective storage, used before anything else is assembled
+            Hd = hvp(objective, Uu, d, p)
+            curvature = dot(d, Hd)
+            alpha = rPr / curvature
+            zz_new = zz + 2 * alpha * zd + alpha * alpha * dd
+
+            if curvature <= 0
+                z .+= _boundary_tau(tr_size, zz, zd, dd) .* d
+                return :neg_curve, i
+            end
+            if zz_new > tr_size^2
+                z .+= _boundary_tau(tr_size, zz, zd, dd) .* d
+                return :boundary, i
+            end
+
+            z .+= alpha .* d
+            r .+= alpha .* Hd
+            ldiv!(Pr, P, r)
+            rPr_new = dot(r, Pr)
+
+            if dot(r, r) < cg_tol_sq
+                return :interior, i
+            end
+
+            beta = rPr_new / rPr
+            rPr = rPr_new
+            d .= beta .* d .- Pr
+
+            zz = zz_new
+            if preconditioned_norm
+                zd = beta * (zd + alpha * dd)
+                dd = rPr + beta * beta * dd
+            else
+                zd = dot(z, d)
+                dd = dot(d, d)
+            end
+        end
+        return :max_cg_iters, settings.max_cg_iters
+    end
+end
+
+# dogleg path from the Cauchy point cp toward the quasi-Newton point,
+# cc and nn are their squared trust region norms
+function _dogleg_step!(solver::TrustRegionSolver, P, newton_point, cc, nn, tr_size)
+    @timeit solver.timer "DogLegStep - solve!" begin
+        cp, step = solver.cauchy_point, solver.step
+        tt = tr_size * tr_size
+        if cc >= tt
+            step .= sqrt(tt / cc) .* cp
+        elseif cc > nn
+            @warn "cp outside newton, preconditioner likely inaccurate"
+            copyto!(step, cp)
+        elseif nn > tt
+            step .= newton_point .- cp
+            dd = _tr_norm_sq(solver, P, step)
+            zd = solver.settings.use_preconditioned_inner_product_for_cg ?
+                dot(cp, solver.Mv) : dot(cp, step)
+            step .= cp .+ _boundary_tau(tr_size, cc, zd, dd) .* step
+        else
+            copyto!(step, newton_point)
+        end
+        return step
+    end
+end
+
+function is_converged(solver::TrustRegionSolver, realO, modelO, res_norm, model_res_norm, cgIters, trSize)
     @timeit solver.timer "convergence check" begin
-        gg = dot(realRes, realRes)
-        if gg < solver.settings.tol^2
-            modelResNorm = norm(modelRes)
-            realResNorm = sqrt(gg)
+        if res_norm < solver.settings.tol
             print_min_banner(
                 solver,
                 realO, modelO,
-                realResNorm,
-                modelResNorm,
+                res_norm,
+                model_res_norm,
                 cgIters,
                 trSize,
-                interiorString,
+                :interior,
                 true
             )
-        
+
             if solver.settings.verbose
                 @info "Converged"
                 println("") # a bit of output formatting
             end
-        
+
             if solver.settings.check_stability
                 @assert false "hook this up"
-                # objective.check_stability(x)
-            end    
+            end
             return true
         end
     end
@@ -345,50 +225,40 @@ function print_banner(solver::TrustRegionSolver)
         @info "=============================================================================================================================="
     end
 end
-  
+
 function print_min_banner(
     solver::TrustRegionSolver,
-    objective, modelObjective, res, modelRes, 
+    objective, modelObjective, res, modelRes,
     cgIters, trSize, onBoundary, willAccept
 )
-    if solver.settings.debug_info == false
-        return
-    end
-
-    if willAccept
-        will_accept = true
-    else
-        will_accept = false
-    end
-
-    if solver.settings.verbose
-        str = @sprintf "% 1.6e    % 1.6e    %1.6e    %1.6e    %6i    %1.6e    %s    %s" objective modelObjective res modelRes cgIters trSize onBoundary will_accept
+    if solver.settings.debug_info && solver.settings.verbose
+        str = @sprintf "% 1.6e    % 1.6e    %1.6e    %1.6e    %6i    %1.6e    %s    %s" objective modelObjective res modelRes cgIters trSize onBoundary willAccept
         @info str
     end
+    return nothing
 end
 
 function solve!(solver::TrustRegionSolver, objective, Uu, p, P)
     @timeit solver.timer "TrustRegionSolver - solve!" begin
-        # unpack solver settings
         settings = solver.settings
+        g, y, model_res, cp = solver.g, solver.y, solver.model_res, solver.cauchy_point
         tr_size = settings.tr_size
 
-        # calculate initial objective and gradient
-        o = value(objective, Uu, p)
         # gradient may return assembler storage, which every trial gradient
-        # overwrites; g must stay the gradient at the accepted iterate
-        g = copyto!(solver.gradient, gradient(objective, Uu, p))
+        # overwrites. it is called before value since the objective value
+        # uses the external force the gradient assembles
+        copyto!(g, gradient(objective, Uu, p))
+        o = value(objective, Uu, p)
         g_norm = norm(g)
 
-        if solver.settings.verbose
-            @info @sprintf "Initial objective = %1.6e" sum(o)
+        if settings.verbose
+            @info @sprintf "Initial objective = %1.6e" o
             @info @sprintf "Initial residual  = %1.6e" g_norm
         end
 
-        # preconditioner
         update_preconditioner!(P, objective, Uu, p)
 
-        if is_converged(solver, value, Uu, 0.0, 0.0, g, g, 0, tr_size)
+        if is_converged(solver, 0.0, 0.0, g_norm, g_norm, 0, tr_size)
             return nothing
         end
 
@@ -397,79 +267,59 @@ function solve!(solver::TrustRegionSolver, objective, Uu, p, P)
 
         tried_new_precond = false
 
-        # begin loop over trust region iterations
         for i in 1:settings.max_trust_iters
             if i > 1 && i % 25 == 0
                 print_banner(solver)
             end
 
-            # setup functions
-            if settings.use_incremental_objective
-                @assert false "not implemented yet"
-            else
-                increment_objective = d -> value(objective, Uu + d, p) - o
-            end
+            cc = _cauchy_point!(solver, objective, Uu, p, P, tr_size)
 
-            # hess_vec_func = v -> hvp(objective, Uu, p, v)
-            hess_vec_func = v -> hvp(objective, Uu, v, p)
-
-            # TODO need to fix below
-            # mult_by_approx_hessian = v -> hvp(objective, Uu, v, p)
-            mult_by_approx_hessian = v -> v
-            # mult_by_approx_hessian = v -> P.preconditioner.L * (P.preconditioner.L' * v)
-            # mult_by_approx_hessian = v -> P.preconditioner \ v
-            # mult_by_approx_hessian = v -> hessian(objective, Uu, p) * v
-
-            # calculate cauchy point
-            cp_norm_sq = calculate!(
-                solver.cauchy_point, 
-                objective, Uu, p, g,
-                hess_vec_func,
-                mult_by_approx_hessian, tr_size
-            )
-
-            # minimize model problem
-            if cp_norm_sq >= tr_size * tr_size
-                @warn "unpreconditioned gradient cauchy point outside trust region at dist = $(sqrt.(cp_norm_sq))"
-                # cauchyPoint *= (tr_size / sqrt(cp_norm_sq))
-                copyto!(solver.cauchy_point.cauchy_point, (tr_size / sqrt(cp_norm_sq)) * solver.cauchy_point.cauchy_point)
-                cp_norm_sq = tr_size * tr_size
-                q_newton_point = solver.cauchy_point.cauchy_point
-                step_type = boundaryString
+            if cc >= tr_size * tr_size
+                @warn "unpreconditioned gradient cauchy point outside trust region at dist = $(sqrt(cc))"
+                cp .*= tr_size / sqrt(cc)
+                cc = tr_size * tr_size
+                newton_point = cp
+                step_type = :boundary
                 cg_iters = 1
             else
-                # @assert false "Implement model problem"
-                q_newton_point, _, step_type, cg_iters = 
-                    minimize!(solver.model_problem, Uu, g, P, hess_vec_func, tr_size, solver.settings)
+                step_type, cg_iters = _steihaug_cg!(solver, objective, Uu, p, P, tr_size)
+                newton_point = solver.z
             end
+            nn = _tr_norm_sq(solver, P, newton_point)
 
             cumulative_cg_iters += cg_iters
             tr_size_used = tr_size
             happy_about_tr_size = false
 
             while !happy_about_tr_size
-                # d = dogleg_step(solver.cauchy_point.cauchy_point, q_newton_point, tr_size, mult_by_approx_hessian)
-                d = solve!(solver.dogleg_step, solver.cauchy_point, q_newton_point, tr_size, mult_by_approx_hessian)
-                Jd = hess_vec_func(d)
-                dJd = dot(d, Jd)
-                model_objective = dot(g, d) + 0.5 * dJd
-                real_objective = increment_objective(d)
-                y = Uu + d
+                d = _dogleg_step!(solver, P, newton_point, cc, nn, tr_size)
+
+                Hd = hvp(objective, Uu, d, p)
+                model_objective = dot(g, d) + 0.5 * dot(d, Hd)
+                model_res .= g .+ Hd
+
+                y .= Uu .+ d
                 gy = gradient(objective, y, p)
+                if settings.use_incremental_objective
+                    # trapezoidal rule for the energy along the step
+                    real_objective = 0.5 * (dot(g, d) + dot(gy, d))
+                else
+                    real_objective = value(objective, y, p) - o
+                end
+
+                real_res_norm = norm(gy)
+                model_res_norm = norm(model_res)
 
                 if is_converged(
-                    solver,
-                    objective, y, real_objective, model_objective,
-                    gy, g + Jd, cg_iters, tr_size_used
+                    solver, real_objective, model_objective,
+                    real_res_norm, model_res_norm, cg_iters, tr_size_used
                 )
-                    # Uu .= y
                     copyto!(Uu, y)
                     return nothing
                 end
 
                 model_improve = -model_objective
                 real_improve = -real_objective
-
                 rho = real_improve / model_improve
 
                 if model_objective > 0 && model_objective > eps(typeof(model_objective))
@@ -481,65 +331,51 @@ function solve!(solver::TrustRegionSolver, objective, Uu, p, P)
 
                 if !(rho >= settings.η_2)  # write it this way to handle NaNs
                     tr_size *= settings.t_1
-                elseif rho > settings.η_3 && is_on_boundary(step_type)
+                elseif rho > settings.η_3 && _is_on_boundary(step_type)
                     tr_size *= settings.t_2
                 end
 
-                model_res = g + Jd
-                model_res_norm = norm(model_res)
-                real_res_norm = norm(gy)
+                will_accept = rho >= settings.η_1 ||
+                    (rho >= 0 && real_res_norm <= g_norm)
 
-                will_accept = rho >= settings.η_1 || 
-                     (rho >= -0 && real_res_norm <= g_norm)
                 print_min_banner(
                     solver,
                     real_objective, model_objective,
                     real_res_norm, model_res_norm,
                     cg_iters, tr_size_used, step_type,
-                    will_accept,
-                    # settings
+                    will_accept
                 )
 
                 if will_accept
-                    # x = y
-                    # g = gy
                     copyto!(Uu, y)
                     copyto!(g, gy)
-                    o = value(objective, Uu, p)
+                    # equals value(objective, Uu, p) without another assembly
+                    o += real_objective
                     g_norm = real_res_norm
                     tried_new_precond = false
                     happy_about_tr_size = true
-                    # if callback
-          
-                    # end
-                  else
-                    # set these for output
-                    # trust region will continue to strink until we find a solution on the boundary
-                    step_type = boundaryString
+                else
+                    # the trust region shrinks until a step on its boundary is accepted
+                    step_type = :boundary
                     cg_iters = 0
                 end
 
-                if cg_iters >= settings.max_cg_iters || 
+                if cg_iters >= settings.max_cg_iters ||
                     cumulative_cg_iters >= settings.max_cumulative_cg_iters
-                    # objective.update_precond(x)
-                    update_preconditioner!(P, objective, Uu, p; verbose = solver.settings.verbose)
-                    # P = solver.preconditioner
+                    update_preconditioner!(P, objective, Uu, p; verbose = settings.verbose)
                     cumulative_cg_iters = 0
                 end
 
                 tr_size_used = tr_size
 
                 if tr_size < settings.min_tr_size
-        
                     if !tried_new_precond
                         @info "The trust region is too small, updating precond and trying again."
                         update_preconditioner!(P, objective, Uu, p)
-                        # P = solver.preconditioner.preconditioner
-                        # P = solver.preconditioner
                         cumulative_cg_iters = 0
                         tried_new_precond = true
                         happy_about_tr_size = true
-                        tr_size = settings.tr_size                    
+                        tr_size = settings.tr_size
                     else
                         @warn "The trust region is still too small.  Accepting, but be careful."
                         return nothing
