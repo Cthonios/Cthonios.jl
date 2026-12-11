@@ -16,6 +16,7 @@ export stiffness
 export @SVector
 
 # re-exports from FiniteElementSolvers
+export AugmentedLagrangeSolver
 export CholeskyPreconditioner
 export EigenSolver
 export ExplicitSolver
@@ -35,11 +36,13 @@ export BarrierContact
 export PenaltyContact
 
 # objectives
+export ConstrainedObjective
 export ContactObjective
 export EigenObjective
 export ExplicitDynamicsObjective
 export ImplicitDynamicsObjective
 export QuasiStaticObjective
+export RigidPlaneConstraint
 
 # physics
 export HeatConduction

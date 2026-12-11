@@ -117,7 +117,7 @@ function _steihaug_cg!(solver::TrustRegionSolver, objective, Uu, p, P, tr_size)
         end
 
         ldiv!(Pr, P, r)
-        d .= .-Pr
+        d .= -Pr
         rPr = dot(r, Pr)
 
         zz = zero(rPr)
@@ -238,7 +238,13 @@ function print_min_banner(
     return nothing
 end
 
-function solve!(solver::TrustRegionSolver, objective, Uu, p, P)
+"""
+$(TYPEDSIGNATURES)
+Minimize `objective` from `Uu` in place. Returns `true` when converged and
+`false` when the trust region became too small. The preconditioner is updated
+at `Uu` first unless `update_preconditioner = false`.
+"""
+function solve!(solver::TrustRegionSolver, objective, Uu, p, P; update_preconditioner::Bool = true)
     @timeit solver.timer "TrustRegionSolver - solve!" begin
         settings = solver.settings
         g, y, model_res, cp = solver.g, solver.y, solver.model_res, solver.cauchy_point
@@ -256,10 +262,12 @@ function solve!(solver::TrustRegionSolver, objective, Uu, p, P)
             @info @sprintf "Initial residual  = %1.6e" g_norm
         end
 
-        update_preconditioner!(P, objective, Uu, p)
+        if update_preconditioner
+            update_preconditioner!(P, objective, Uu, p)
+        end
 
         if is_converged(solver, 0.0, 0.0, g_norm, g_norm, 0, tr_size)
-            return nothing
+            return true
         end
 
         cumulative_cg_iters = 0
@@ -315,7 +323,7 @@ function solve!(solver::TrustRegionSolver, objective, Uu, p, P)
                     real_res_norm, model_res_norm, cg_iters, tr_size_used
                 )
                     copyto!(Uu, y)
-                    return nothing
+                    return true
                 end
 
                 model_improve = -model_objective
@@ -378,7 +386,7 @@ function solve!(solver::TrustRegionSolver, objective, Uu, p, P)
                         tr_size = settings.tr_size
                     else
                         @warn "The trust region is still too small.  Accepting, but be careful."
-                        return nothing
+                        return false
                     end
                 end
             end

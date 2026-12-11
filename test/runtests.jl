@@ -71,6 +71,7 @@ end
 @testset "Objectives" begin
   # include("objectives/TestDesignObjective.jl")
   include("objectives/TestObjectives.jl")
+  include("TestConstrainedObjective.jl")
 end
 
 @testset "Patch Tests" begin
