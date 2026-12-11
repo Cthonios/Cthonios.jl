@@ -43,6 +43,13 @@ function initialize_postprocessor(mesh, output_file, objective, output_settings)
             v = VectorFunction(fspace, "velocity")
             FEC.add_function!(pp, v)
         end
+
+        if output_settings.cauchy_stress
+            nq = maximum(first, FEC.block_quadrature_sizes(fspace))
+            for ext in ("(XX)", "(XY)", "(XZ)", "(YY)", "(YZ)", "(ZZ)"), q in 1:nq
+                push!(pp.element_names, "cauchy_stress_$(ext)_$q")
+            end
+        end
     catch e
         close(pp)
     end
@@ -80,7 +87,7 @@ end
 
 abstract type AbstractSolidMechanicsObjective{RT, RV, A} <: AbstractObjective{RT, RV, A} end
 
-function postprocess!(pp::PostProcessor, output_settings, n, ::AbstractSolidMechanicsObjective, u, p)
+function postprocess!(pp::PostProcessor, output_settings, n, objective::AbstractSolidMechanicsObjective, u, p)
     FEC.write_times(pp, n, FEC.current_time(p.times))
     dim = size(p.field, 1)
     if output_settings.acceleration
@@ -92,6 +99,34 @@ function postprocess!(pp::PostProcessor, output_settings, n, ::AbstractSolidMech
     if output_settings.velocity
         FEC.write_field(pp, n, _vector_field_names("velocity", dim), p.field)
     end
+    if output_settings.cauchy_stress
+        _write_cauchy_stress!(pp, n, objective, u, p)
+    end
+end
+
+# The state is already converged when output is written, so the stress is
+# evaluated with Δt = 0, which returns it without a further state increment.
+@inline function _converged_cauchy_stress(model, props, Z_old, Z_new, dt, ∇u, θ)
+    return symmetric(ConstitutiveModels.cauchy_stress(model, props, Z_old, Z_new, zero(dt), ∇u, θ))
+end
+
+@inline function _cauchy_stress_qoi(args...)
+    return FiniteElementPhysicsKernels.general_material_qoi(_converged_cauchy_stress, args...)
+end
+
+function _write_cauchy_stress!(pp, n, objective, u, p)
+    asm = assembler(objective)
+    fspace = FEC.function_space(asm)
+    ST = SymmetricTensor{2, 3, eltype(u), 6}
+    storage = FEC.L2Field(undef, ST, 1, FEC.block_quadrature_sizes(fspace))
+    FEC.assemble_quadrature_quantity!(
+        storage, nothing, asm.dof, _cauchy_stress_qoi, u, p, FEC.AssembledStruct{ST}()
+    )
+    for (b, block_name) in enumerate(keys(p.physics))
+        σ = FEC.block_view(storage, b)
+        FEC.write_field(pp, n, String(block_name), "cauchy_stress", Matrix(σ[1, :, :]))
+    end
+    return nothing
 end
 
 function setup_assembler(
@@ -151,7 +186,6 @@ function _step_end_banner(::AbstractObjective, p; verbose::Bool = true)
 end
 
 
-# include("ContactObjective.jl")
 # include("ConstrainedObjective.jl")
 # include("DesignObjective.jl")
 include("EigenObjective.jl")
@@ -159,3 +193,4 @@ include("ExplicitDynamicsObjective.jl")
 include("HeatConductionObjective.jl")
 include("ImplicitDynamicsObjective.jl")
 include("QuasiStaticObjective.jl")
+include("ContactObjective.jl")

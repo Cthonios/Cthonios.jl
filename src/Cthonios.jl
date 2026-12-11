@@ -29,10 +29,13 @@ export TangentPredictor
 export TrustRegionSolver
 export initialize!
 
-# Cthonios exports
+# re-exports from ContactMechanics
 export ContactPair
+export BarrierContact
+export PenaltyContact
 
 # objectives
+export ContactObjective
 export EigenObjective
 export ExplicitDynamicsObjective
 export ImplicitDynamicsObjective
@@ -50,6 +53,8 @@ export ScalarQOIExtractor
 export SingleDomainSimulation
 # export evolve!
 
+import ConstitutiveModels
+import ContactMechanics: ContactPair
 import FiniteElementContainers as FEC
 import FiniteElementContainers: 
     AbstractField,
@@ -86,7 +91,7 @@ import ForwardDiff
 import KernelAbstractions as KA
 import KernelAbstractions: CPU
 import Tensors: SymmetricTensor, Tensor, symmetric
-# using ConstitutiveModels
+using ContactMechanics
 using DocStringExtensions
 using FiniteElementPhysicsKernels
 using FiniteElementSolvers
@@ -95,11 +100,12 @@ using Krylov
 using LinearAlgebra
 using Printf
 using ReferenceFiniteElements
+using SparseArrays
 using StaticArrays
 using StructArrays
 using TimerOutputs
 
-include("contact/Contact.jl")
+# include("contact/Contact.jl")
 include("objectives/Objectives.jl")
 include("Physics.jl")
 include("QOIExtractors.jl")

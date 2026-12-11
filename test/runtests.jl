@@ -1,4 +1,6 @@
 import FiniteElementSolvers as FES
+using AMDGPU
+using Adapt
 using Aqua
 using ConstitutiveModels
 using Cthonios
@@ -54,9 +56,17 @@ end
 #   include("TestCLI.jl")
 # end
 
-# @testset "Contact" begin
-#   include("TestContact.jl")
-# end
+@testset "Contact" begin
+  include("TestContact.jl")
+  include("TestContactObjective.jl")
+end
+
+if AMDGPU.functional()
+  @testset "Contact on AMDGPU" begin
+    include("TestContactGPU.jl")
+    test_contact_gpu(ROCArray)
+  end
+end
 
 @testset "Objectives" begin
   # include("objectives/TestDesignObjective.jl")

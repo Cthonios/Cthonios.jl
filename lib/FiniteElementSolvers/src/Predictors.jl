@@ -50,13 +50,13 @@ function solve!(predictor::TangentPredictor, objective, Uf, p, P)
     @timeit predictor.timer "TangentPredictor - solve!" begin
         asm = objective.assembler
 
-        # update times in predictor
-        # TODO we can probably clean this up a bit
-        predictor.dp.times.time_current = p.times.time_current
+        # p is already at t_{n+1}; the predictor linearizes about the
+        # converged state at t_n, so dp holds t_n and the old internal state
         predictor.dp.times.Δt = p.times.Δt
-        FiniteElementContainers.update_time!(predictor.dp)
+        predictor.dp.times.time_current = p.times.time_current - p.times.Δt
+        copyto!(predictor.dp.state_old, p.state_old)
+        copyto!(predictor.dp.state_new, p.state_old)
 
-        # update bc values
         @timeit predictor.timer "update bc values" begin
             FiniteElementContainers.update_bc_values!(
                 predictor.dp.dirichlet_bcs, p.coords, predictor.dp.times.time_current
@@ -64,19 +64,30 @@ function solve!(predictor::TangentPredictor, objective, Uf, p, P)
             FiniteElementContainers.update_bc_values!(
                 predictor.dp.neumann_bcs, predictor.assembler, p.coords, predictor.dp.times.time_current
             )
-
-            predictor.dp.dirichlet_bcs.bc_cache.vals .= p.dirichlet_bcs.bc_cache.vals .- predictor.dp.dirichlet_bcs.bc_cache.vals
-            for (bc, dbc) in zip(values(p.neumann_bcs.bc_caches), values(predictor.dp.neumann_bcs.bc_caches))
-                dbc.vals .= bc.vals .- dbc.vals
-            end
         end
 
-        # form full tangent so we can get Kfc * ΔUc without forming Kfc
         @timeit predictor.timer "update field" begin
             fill!(predictor.U, 0.0)
             update_field_unknowns!(predictor.U, asm.dof, Uf)
-            update_field_dirichlet_bcs!(predictor.U, p.dirichlet_bcs)
-            # form right hand side for predictor solve
+            update_field_dirichlet_bcs!(predictor.U, predictor.dp.dirichlet_bcs)
+        end
+
+        # get stiffness Kff at the converged state of t_n
+        @timeit predictor.timer "assembly" begin
+            assemble_stiffness!(asm, stiffness!, Uf, predictor.dp)
+            Kff = stiffness(asm)
+        end
+
+        # bc increments, stored as t_n - t_{n+1}
+        @timeit predictor.timer "update bc values" begin
+            predictor.dp.dirichlet_bcs.bc_cache.vals .= predictor.dp.dirichlet_bcs.bc_cache.vals .- p.dirichlet_bcs.bc_cache.vals
+            for (bc, dbc) in zip(values(p.neumann_bcs.bc_caches), values(predictor.dp.neumann_bcs.bc_caches))
+                dbc.vals .= dbc.vals .- bc.vals
+            end
+        end
+
+        # form right hand side for predictor solve
+        @timeit predictor.timer "update field" begin
             update_field_dirichlet_bcs!(predictor.ΔU, predictor.dp.dirichlet_bcs)
         end
 
@@ -94,10 +105,6 @@ function solve!(predictor::TangentPredictor, objective, Uf, p, P)
             )
             # TODO need to add body forces / point loads
             FiniteElementContainers.extract_field_unknowns!(predictor.Rf, asm.dof, predictor.R)
-
-            # get stiffness Kff from previous converged step
-            assemble_stiffness!(asm, stiffness!, Uf, p)
-            Kff = stiffness(asm)
         end
 
         # solve and update current solution

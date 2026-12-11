@@ -39,14 +39,14 @@ function postprocess!(
     #         FEC.write_field(pp, n, ("displ_x", "displ_y", "displ_z"), u_field)
     #     end
     # end
-    for i in eachindex(objective.eigen_vals)
-        ω = sqrt(1 / objective.eigen_vals[i])
+    for n in eachindex(objective.eigen_vals)
+        ω = sqrt(1 / objective.eigen_vals[n])
 
         u_field = create_field(objective)
         fill!(u_field, 0)
-        FEC.update_field_unknowns!(u_field, objective.assembler.dof, objective.eigen_vecs[:, i])
+        FEC.update_field_unknowns!(u_field, objective.assembler.dof, objective.eigen_vecs[:, n])
 
-        FEC.write_times(pp, i, ω / (2π))   # Hz, to match my tables
+        FEC.write_times(pp, n, ω / (2π))   # Hz, to match my tables
         if size(p.field, 1) == 2
             FEC.write_field(pp, n, ("displ_x", "displ_y"), u_field)
         elseif size(p.field, 1) == 3

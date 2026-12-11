@@ -1,4 +1,6 @@
 [deps]
+AMDGPU = "21141c5a-9bdb-4563-92ae-f87d6854732e"
+Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 ConstitutiveModels = "fc6ee7eb-129a-416f-804b-d7271ece6a3a"
 Cthonios = "a67e86c2-42a5-4f10-921b-1e94bb8ae306"
