@@ -324,6 +324,73 @@ function test_derivatives(type_a, type_b, dim)
     @test vec(Hv) ≈ K * vec(V) rtol = 1.e-10
 end
 
+# Boundary of the strip [0, L] x [0, t] as one closed surface of edges with
+# outward normals (counterclockwise), n edges on each long side.
+function strip_surface(L, t, n)
+    xs = range(0., L, length = n + 1)
+    coords = hcat([[x, 0.] for x in xs]..., [[x, t] for x in reverse(xs)]...)
+    nn = size(coords, 2)
+    facets = hcat([[i, mod1(i + 1, nn)] for i in 1:nn]...)
+    return coords, facets
+end
+
+# A strip thinner than its edges paired with itself: the search sees the
+# opposite face of the strip, but nothing is in contact through the thickness
+# and a facet is never a candidate of itself or its neighbors.
+function test_self_contact_thin_wall()
+    form = CM.PenaltyContact(1.e2)
+    coords, facets = strip_surface(2., 0.1, 8)
+    surf = CM.ContactSurface(Edge{Lagrange, 1}(), facets)
+    cache = CM.ContactPairCache(surf, surf)
+    X = H1Field(coords)
+    U = H1Field(zero(coords))
+    @test CM.update_interactions!(cache, X, U) == 0
+    @test sum(cache.num_interactions) > 0
+    for b in axes(cache.interactions, 2), a in cache.interactions[:, b]
+        a == 0 && continue
+        @test isempty(intersect(facets[:, a], facets[:, b]))
+    end
+    @test all(>(0.), CM.contact_gaps(cache, X, U))
+    @test CM.contact_energy(form, cache, X, U) == 0.
+
+    # squeezing the strip thinner still gives no contact through it
+    U = H1Field(vcat(zeros(1, size(X, 2)), -0.5 * coords[2:2, :]))
+    CM.update_interactions!(cache, X, U)
+    @test CM.contact_energy(form, cache, X, U) == 0.
+end
+
+# Two penetrating surfaces joined into one surface paired with itself: each
+# side is projected onto the other (two passes), so the energy is that of the
+# pair plus the pair with its sides swapped.
+function test_self_contact_two_pass()
+    Random.seed!(7)
+    δ, κ = 1.e-2, 1.e3
+    form = CM.PenaltyContact(κ)
+    X, pair, _ = two_surface_problem(:edge2, :edge2, δ; n_a = 4, n_b = 3)
+    facets = hcat(pair.side_a.facets, pair.side_b.facets)
+    surf = CM.ContactSurface(Edge{Lagrange, 1}(), facets)
+    cache = CM.ContactPairCache(surf, surf)
+    swapped = CM.ContactPairCache(pair.side_b, pair.side_a)
+    U = H1Field(zeros(size(X)))
+    CM.update_interactions!(cache, X, U)
+    CM.update_interactions!(pair, X, U)
+    CM.update_interactions!(swapped, X, U)
+    E_pair, E_swapped = CM.contact_energy(form, pair, X, U), CM.contact_energy(form, swapped, X, U)
+    @test E_pair > 0. && E_swapped > 0.
+    @test CM.contact_energy(form, cache, X, U) ≈ E_pair + E_swapped rtol = 1.e-10
+
+    U = H1Field(2.e-3 * randn(size(X)))
+    CM.update_interactions!(cache, X, U)
+    energy(u) = CM.contact_energy(form, cache, X, u)
+    residual(u) = vec(CM.assemble_contact_vector!(H1Field(zeros(size(X))), form, cache, X, u))
+    R = residual(U)
+    @test norm(R) > 0.
+    @test vec(sum(reshape(R, 2, :), dims = 2)) ≈ zeros(2) atol = 1.e-10 * norm(R)
+    @test R ≈ fd_gradient(energy, U) rtol = 1.e-6
+    K = CM.contact_stiffness(form, cache, X, U)
+    @test Matrix(K) ≈ fd_jacobian(residual, U) rtol = 1.e-6
+end
+
 # facet normals of mesh sidesets point out of the (convex) domain
 function test_mesh_surface_normals(mesh_file)
     mesh = UnstructuredMesh(mesh_file)
@@ -479,6 +546,11 @@ end
     for (a, b) in ((:quad4, :quad4), (:tri3, :quad4), (:quad9, :tri3), (:tri6, :quad4))
         test_derivatives(a, b, 3)
     end
+end
+
+@testset "Self contact" begin
+    test_self_contact_thin_wall()
+    test_self_contact_two_pass()
 end
 
 @testset "Mixed contact pair caches" begin

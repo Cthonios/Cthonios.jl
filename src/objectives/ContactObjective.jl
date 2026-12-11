@@ -5,12 +5,16 @@ Quasi-static solid mechanics with frictionless contact. Wraps a
 pair (from `ContactMechanics`) to its value, gradient, Hessian and Hessian
 vector product.
 
-The contact search runs once at the start of every load step, after the new
-Dirichlet values are applied; within a step the candidate facets are fixed
+The contact search runs at the start of every load step, after the new
+Dirichlet values are applied, and again after the predictor of an
+`ImplicitSolver`; within the nonlinear solve the candidate facets are fixed
 but points still enter and leave contact.
 
-The tangent predictor only sees the bulk stiffness, so `NoPredictor` is the
+The tangent predictor only sees the bulk stiffness, so it can predict
+penetration that the nonlinear solve then removes. `NoPredictor` is the
 safer choice when contact changes much within a step.
+
+Self contact is a `ContactPair` of a sideset with itself.
 $(TYPEDFIELDS)
 """
 mutable struct ContactObjective{
@@ -206,6 +210,20 @@ function step!(solver, o::ContactObjective, u, p; verbose = true)
     copyto!(p.state_old, p.state_new)
 
     _step_end_banner(o, p; verbose = verbose)
+    return nothing
+end
+
+# the predictor moves u, so the candidates are searched for again before the
+# nonlinear solve
+function FES.solve!(solver::FES.ImplicitSolver, o::ContactObjective, u, p)
+    P = solver.preconditioner
+    @info "ImplicitSolver"
+    @info "  Predictor"
+    solve!(solver.predictor, o, u, p, P)
+    FEC._update_for_assembly!(p, o.assembler.dof, u)
+    update_contact_interactions!(o, p)
+    @info "  Nonlinear solve"
+    solve!(solver.nonlinear_solver, o, u, p, P)
     return nothing
 end
 

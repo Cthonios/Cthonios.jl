@@ -68,10 +68,7 @@ function ContactSurface(
     interp = FiniteElementContainers._block_interp_type(elem_name, interp_type)
     volume_element = elem_type{interp, p}()
     surface_element = boundary_element(volume_element, 1)
-
-    n_sides = length(mesh.sideset_sides[sset_name])
-    side_nodes = mesh.sideset_side_nodes[sset_name]
-    facets = reshape(collect(side_nodes), length(side_nodes) ÷ max(n_sides, 1), n_sides)
+    facets = _sideset_facets(mesh, sset_name, block, volume_element)
 
     if q_degree === nothing
         q_degree = polynomial_degree(surface_element) + 1
@@ -119,6 +116,21 @@ function _sideset_block(mesh, sset_name::String)
         ))
     end
     return blocks[1]
+end
+
+# Facet connectivity taken from the side of the parent element, which orders
+# the nodes for an outward normal. The side nodes stored with a sideset follow
+# whatever order the mesh reader gives (e.g. the direction of a gmsh curve).
+function _sideset_facets(mesh, sset_name::String, block::String, volume_element)
+    conn = mesh.element_conns[block]
+    elems = indexin(mesh.sideset_elems[sset_name], mesh.element_id_maps[block])
+    sides = mesh.sideset_sides[sset_name]
+    side_dofs = boundary_dofs(volume_element)
+    facets = zeros(Int, size(side_dofs, 1), length(sides))
+    for (f, (e, s)) in enumerate(zip(elems, sides))
+        facets[:, f] .= conn[side_dofs[:, s], e]
+    end
+    return facets
 end
 
 num_facets(surf::ContactSurface) = size(surf.facets, 2)

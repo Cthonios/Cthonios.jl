@@ -6,7 +6,20 @@
 # 2. a BVH is built over each surface and the two trees are traversed against
 #    each other; on GPU arrays ImplicitBVH runs this on the device,
 # 3. the overlapping (primary, secondary) pairs are binned per secondary facet
-#    into `interactions` with atomic counters.
+#    into `interactions` with atomic counters. Pairs of facets that share a
+#    node are skipped: in self contact these are a facet and its neighbors,
+#    which touch by construction and would otherwise fill the candidate slots.
+
+@inline function _shares_node(facets_a, a, facets_b, b, ::Val{NNa}, ::Val{NNb}) where {NNa, NNb}
+    shared = false
+    for i in 1:NNa
+        n = facets_a[i, a]
+        for j in 1:NNb
+            shared = shared || n == facets_b[j, b]
+        end
+    end
+    return shared
+end
 
 @kernel function _facet_bounding_boxes_kernel!(
     boxes, facets, X, U, tol, ::Val{ND}, ::Val{NN}
@@ -49,12 +62,16 @@ function _facet_bounding_boxes!(boxes, surf::ContactSurface, X, U, tol)
     return boxes
 end
 
-@kernel function _bin_interactions_kernel!(interactions, num_interactions, contacts)
+@kernel function _bin_interactions_kernel!(
+    interactions, num_interactions, contacts, facets_a, facets_b, ::Val{NNa}, ::Val{NNb}
+) where {NNa, NNb}
     i = @index(Global)
     a, b = contacts[i]
-    slot = Atomix.@atomic num_interactions[b] += 1
-    if slot <= size(interactions, 1)
-        interactions[slot, b] = a
+    if !_shares_node(facets_a, a, facets_b, b, Val(NNa), Val(NNb))
+        slot = Atomix.@atomic num_interactions[b] += 1
+        if slot <= size(interactions, 1)
+            interactions[slot, b] = a
+        end
     end
 end
 
@@ -62,6 +79,8 @@ end
 $(TYPEDSIGNATURES)
 Broad phase search: find the candidate primary facets of every secondary
 facet in the current configuration `X + U` with a BVH from ImplicitBVH.jl.
+Facets that share a node are never candidates, so a pair of one sideset with
+itself (self contact) needs no special treatment.
 Call this whenever the configuration has changed enough that new facets may
 come into contact, e.g. at the start of every load step.
 
@@ -91,7 +110,9 @@ function update_interactions!(cache::ContactPairCache, X, U)
     if length(contacts) > 0
         backend = KA.get_backend(interactions)
         _bin_interactions_kernel!(backend)(
-            interactions, num_interactions, contacts;
+            interactions, num_interactions, contacts,
+            cache.side_a.facets, cache.side_b.facets,
+            Val(node_capacity(cache.side_a.basis)), Val(node_capacity(cache.side_b.basis));
             ndrange = length(contacts)
         )
     end

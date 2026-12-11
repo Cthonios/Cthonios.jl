@@ -2,31 +2,26 @@
 #
 # The secondary surface (side b) is integrated with its quadrature rule over
 # its reference configuration. Every quadrature point x_q is projected onto
-# each candidate primary facet from the search and the closest projection x̄
-# is kept. The point is in contact when
-#   * the projection lies on the primary surface (tangential offset below
+# each candidate primary facet from the search. A projection x̄ is valid when
+#   * it lies on the primary surface (tangential offset below
 #     `projection_tolerance` times the facet size),
 #   * the two surfaces face each other (n_a ⋅ n_b < 0) and
-#   * x_q is behind the primary surface, (x_q - x̄) ⋅ n_a < 0.
-# The gap is then g = -|x_q - x̄|, which equals (x_q - x̄) ⋅ n_a whenever the
-# projection is inside the facet and stays continuous across facet edges.
+#   * in the reference configuration X_q is not behind the facet by more than
+#     the same tolerance, which rules out pairing the two faces of a thin wall
+#     through its thickness in self contact,
+# and the closest valid projection is kept. The point is in contact when it is
+# behind the primary surface, (x_q - x̄) ⋅ n_a < 0. The gap is then
+# g = -|x_q - x̄|, which equals (x_q - x̄) ⋅ n_a whenever the projection is
+# inside the facet and stays continuous across facet edges.
+#
+# Self contact is a pair of a sideset with itself. Every point is then both
+# secondary and primary, which is the symmetric two-pass treatment.
 #
 # Derivatives. The gap depends on the secondary facet only through
 # x_q = Σ_i N_i(ξ_q) x_b,i, which is linear in its nodal coordinates, so it is
 # differentiated analytically (see GapLinearization.jl) with respect to the
 # short vector y = [x_q; x_a] and mapped back to the facet dofs with the shape
 # function values N_i(ξ_q). Every kernel below works on CPUs and GPUs alike.
-
-@inline function _shares_node(facets_a, a, facets_b, b, ::Val{NNa}, ::Val{NNb}) where {NNa, NNb}
-    shared = false
-    for i in 1:NNa
-        n = facets_a[i, a]
-        for j in 1:NNb
-            shared = shared || n == facets_b[j, b]
-        end
-    end
-    return shared
-end
 
 @inline function _facet_size(x::SMatrix{ND, NN, T}) where {ND, NN, T}
     h = zero(T)
@@ -36,54 +31,58 @@ end
     return h
 end
 
-# Float valued projection of quadrature point q of secondary facet b.
-# Returns (active, a, ξ_a, B, gap) where gap is Inf without a valid projection.
+# Float valued projection of quadrature point q of secondary facet b onto the
+# closest valid candidate. Returns (active, a, ξ_a, B, gap) where gap is Inf
+# without a valid projection.
 @inline function _quadrature_point_projection(
     basis_a::SurfaceBasis{PD, NNa}, basis_b::SurfaceBasis{PD, NNb},
     points_b, facets_a, facets_b, interactions,
     X, U, q, b, projection_tolerance
 ) where {PD, NNa, NNb}
     ND = PD + 1
+    ξq = _quadrature_point(points_b, q, Val(PD))
     xb = facet_coordinates(facets_b, X, U, b, Val(ND), Val(NNb))
     T = eltype(xb)
-    xq, Jb = surface_position_and_tangents(basis_b, xb, _quadrature_point(points_b, q, Val(PD)))
+    xq, Jb = surface_position_and_tangents(basis_b, xb, ξq)
     nb, _ = normal_and_measure(Jb)
+    Xq = facet_coordinates(facets_b, X, _Zeros(), b, Val(ND), Val(NNb)) * shape_function_values(basis_b, ξq)
 
     best_a = 0
     best_dist = typemax(T)
+    best_gn = zero(T)
     best_ξ = centroid(domain(basis_a))
     best_B = zero(SMatrix{PD, PD, Float64, PD * PD})
     for m in axes(interactions, 1)
         a = interactions[m, b]
-        if a > 0 && !_shares_node(facets_a, a, facets_b, b, Val(NNa), Val(NNb))
+        if a > 0
             xa = facet_coordinates(facets_a, X, U, a, Val(ND), Val(NNa))
             ξ, B = closest_point_projection(basis_a, xa, xq)
-            x̄ = xa * shape_function_values(basis_a, ξ)
-            dist = norm(xq - x̄)
-            if dist < best_dist
+            x̄, Ja = surface_position_and_tangents(basis_a, xa, ξ)
+            na, _ = normal_and_measure(Ja)
+            d = xq - x̄
+            dist = norm(d)
+            gn = dot(na, d)
+            on_facet = norm(d - gn * na) <= projection_tolerance * _facet_size(xa)
+            facing = dot(na, nb) < zero(T)
+            # the reference configuration is free of contact, so a point that
+            # starts behind the facet pairs with it through the material
+            Xa = facet_coordinates(facets_a, X, _Zeros(), a, Val(ND), Val(NNa))
+            X̄, JA = surface_position_and_tangents(basis_a, Xa, ξ)
+            NA, _ = normal_and_measure(JA)
+            in_front = dot(NA, Xq - X̄) >= -projection_tolerance * _facet_size(Xa)
+            if on_facet && facing && in_front && dist < best_dist
                 best_a = a
                 best_dist = dist
+                best_gn = gn
                 best_ξ = ξ
                 best_B = B
             end
         end
     end
 
-    if best_a == 0
-        return false, 0, best_ξ, best_B, typemax(T)
-    end
-
-    xa = facet_coordinates(facets_a, X, U, best_a, Val(ND), Val(NNa))
-    x̄, Ja = surface_position_and_tangents(basis_a, xa, best_ξ)
-    na, _ = normal_and_measure(Ja)
-    d = xq - x̄
-    gn = dot(na, d)
-    lateral = norm(d - gn * na)
-    valid = lateral <= projection_tolerance * _facet_size(xa) && dot(na, nb) < zero(T)
-    g = ifelse(gn < zero(T), -best_dist, best_dist)
-    gap = ifelse(valid, g, typemax(T))
-    active = valid && g < zero(T)
-    return active, best_a, best_ξ, best_B, gap
+    g = ifelse(best_gn < zero(T), -best_dist, best_dist)
+    active = best_a > 0 && g < zero(T)
+    return active, best_a, best_ξ, best_B, g
 end
 
 
