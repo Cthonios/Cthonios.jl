@@ -8,58 +8,65 @@
 #   * the unit triangle      (faces of tetrahedra)
 # Each domain is described by linear inequality constraints a_i ⋅ ξ ≤ b_i,
 # which is all the closest point projection needs to handle facet boundaries.
+#
+# The shape is a runtime tag rather than a type so that surfaces of different
+# element types share one concrete type (and one set of compiled kernels).
 ###############################################################################
-abstract type AbstractParametricDomain end
+
+@enum DomainShape::UInt8 begin
+    INTERVAL
+    SQUARE
+    TRIANGLE
+end
 
 """
 $(TYPEDEF)
-Interval `[lo, hi]`: the reference domain of an edge.
+Reference domain of a surface element of parametric dimension `PD`: an
+interval `[lo, hi]` (`PD = 1`), the square `[-1, 1]^2` or the unit triangle
+`ξ ≥ 0, η ≥ 0, ξ + η ≤ 1` (`PD = 2`).
+$(TYPEDFIELDS)
 """
-struct IntervalDomain <: AbstractParametricDomain
+struct ParametricDomain{PD}
+    shape::DomainShape
     lo::Float64
     hi::Float64
 end
 
-"""
-$(TYPEDEF)
-The square `[-1, 1]^2`: the reference domain of a quadrilateral face.
-"""
-struct SquareDomain <: AbstractParametricDomain end
+IntervalDomain(lo, hi) = ParametricDomain{1}(INTERVAL, Float64(lo), Float64(hi))
+SquareDomain() = ParametricDomain{2}(SQUARE, -1., 1.)
+TriangleDomain() = ParametricDomain{2}(TRIANGLE, 0., 1.)
 
-"""
-$(TYPEDEF)
-The unit triangle `ξ ≥ 0, η ≥ 0, ξ + η ≤ 1`: the reference domain of a triangular face.
-"""
-struct TriangleDomain <: AbstractParametricDomain end
+shape(d::ParametricDomain) = d.shape
 
-@inline centroid(d::IntervalDomain) = SVector{1, Float64}(0.5 * (d.lo + d.hi))
-@inline centroid(::SquareDomain) = SVector{2, Float64}(0., 0.)
-@inline centroid(::TriangleDomain) = SVector{2, Float64}(1. / 3., 1. / 3.)
-
-# constraints a ⋅ ξ ≤ b as a tuple of (a, b)
-@inline _constraints(d::IntervalDomain) = (
-    (SVector{1, Float64}(-1.), -d.lo),
-    (SVector{1, Float64}(1.), d.hi)
-)
-@inline _constraints(::SquareDomain) = (
-    (SVector{2, Float64}(-1., 0.), 1.),
-    (SVector{2, Float64}(1., 0.), 1.),
-    (SVector{2, Float64}(0., -1.), 1.),
-    (SVector{2, Float64}(0., 1.), 1.)
-)
-@inline _constraints(::TriangleDomain) = (
-    (SVector{2, Float64}(-1., 0.), 0.),
-    (SVector{2, Float64}(0., -1.), 0.),
-    (SVector{2, Float64}(1., 1.), 1.)
-)
-
-# Euclidean projection of ξ onto the domain (in reference coordinates)
-@inline function project_to_domain(d::IntervalDomain, ξ::SVector{1, T}) where T
-    return SVector{1, T}(clamp(ξ[1], d.lo, d.hi))
+@inline centroid(d::ParametricDomain{1}) = SVector{1, Float64}(0.5 * (d.lo + d.hi))
+@inline function centroid(d::ParametricDomain{2})
+    c = ifelse(d.shape == TRIANGLE, 1. / 3., 0.)
+    return SVector{2, Float64}(c, c)
 end
 
-@inline function project_to_domain(::SquareDomain, ξ::SVector{2, T}) where T
-    return SVector{2, T}(clamp(ξ[1], -one(T), one(T)), clamp(ξ[2], -one(T), one(T)))
+# constraints a ⋅ ξ ≤ b of a 2D domain as a tuple of (a, b); the triangle is
+# padded with a constraint that can never be active
+@inline function _constraints(d::ParametricDomain{2})
+    if d.shape == TRIANGLE
+        return (
+            (SVector{2, Float64}(-1., 0.), 0.),
+            (SVector{2, Float64}(0., -1.), 0.),
+            (SVector{2, Float64}(1., 1.), 1.),
+            (SVector{2, Float64}(0., 0.), Inf)
+        )
+    else
+        return (
+            (SVector{2, Float64}(-1., 0.), 1.),
+            (SVector{2, Float64}(1., 0.), 1.),
+            (SVector{2, Float64}(0., -1.), 1.),
+            (SVector{2, Float64}(0., 1.), 1.)
+        )
+    end
+end
+
+# Euclidean projection of ξ onto the domain (in reference coordinates)
+@inline function project_to_domain(d::ParametricDomain{1}, ξ::SVector{1, T}) where T
+    return SVector{1, T}(clamp(ξ[1], d.lo, d.hi))
 end
 
 @inline function _project_to_segment(p, a, b)
@@ -68,7 +75,7 @@ end
     return a + t * v
 end
 
-@inline function project_to_domain(::TriangleDomain, ξ::SVector{2, T}) where T
+@inline function _project_to_triangle(ξ::SVector{2, T}) where T
     if ξ[1] >= zero(T) && ξ[2] >= zero(T) && ξ[1] + ξ[2] <= one(T)
         return ξ
     end
@@ -86,11 +93,19 @@ end
     return ifelse(d3 < dmin, p3, p)
 end
 
+@inline function project_to_domain(d::ParametricDomain{2}, ξ::SVector{2, T}) where T
+    if d.shape == TRIANGLE
+        return _project_to_triangle(ξ)
+    else
+        return SVector{2, T}(clamp(ξ[1], -one(T), one(T)), clamp(ξ[2], -one(T), one(T)))
+    end
+end
+
 # Orthonormal basis (padded with zero columns to a fixed PD x PD size) of the
 # subspace of reference directions that are free at ξ given the gradient r of
 # the objective being minimized. A constraint is active when ξ sits on it and
 # the descent direction -r points out of the domain through it.
-@inline function free_subspace(d::IntervalDomain, ξ::SVector{1, T}, r::SVector{1}) where T
+@inline function free_subspace(d::ParametricDomain{1}, ξ::SVector{1, T}, r::SVector{1}) where T
     tol = 1.e-10
     at_lo = ξ[1] <= d.lo + tol && r[1] > 0
     at_hi = ξ[1] >= d.hi - tol && r[1] < 0
@@ -98,7 +113,7 @@ end
     return SMatrix{1, 1, Float64, 1}(ifelse(free, 1., 0.))
 end
 
-@inline function free_subspace(d::Union{SquareDomain, TriangleDomain}, ξ::SVector{2}, r::SVector{2})
+@inline function free_subspace(d::ParametricDomain{2}, ξ::SVector{2}, r::SVector{2})
     tol = 1.e-10
     n_active = 0
     a_active = SVector{2, Float64}(0., 0.)
@@ -136,22 +151,46 @@ is supported. The result is `isbits`, can be evaluated at arbitrary points
 (as closest point projection needs) and can be
 used inside GPU kernels.
 
-`PD` is the parametric dimension of the facet, `NN` the number of nodes and
-`NM` the number of monomials.
+`PD` is the parametric dimension of the facet, `NN` and `NM` are the node
+and monomial capacities. A basis can be padded (see [`pad_basis`](@ref)) to a
+larger capacity with zero shape functions for the extra nodes and zero
+coefficients for the extra monomials, so that surfaces of different element
+types share one concrete type; `num_nodes` is the number of actual nodes.
 """
-struct SurfaceBasis{PD, NN, NM, PDNM, NNNM, Dom <: AbstractParametricDomain}
+struct SurfaceBasis{PD, NN, NM, PDNM, NNNM}
     exponents::SMatrix{PD, NM, Int, PDNM}
     coeffs::SMatrix{NN, NM, Float64, NNNM}
-    domain::Dom
+    num_nodes::Int
+    domain::ParametricDomain{PD}
 end
 
 parametric_dimension(::SurfaceBasis{PD}) where PD = PD
-num_surface_nodes(::SurfaceBasis{PD, NN}) where {PD, NN} = NN
+num_surface_nodes(b::SurfaceBasis) = b.num_nodes
+node_capacity(::SurfaceBasis{PD, NN}) where {PD, NN} = NN
+monomial_capacity(::SurfaceBasis{PD, NN, NM}) where {PD, NN, NM} = NM
 spatial_dimension(::SurfaceBasis{PD}) where PD = PD + 1
 domain(b::SurfaceBasis) = b.domain
 
 function Base.show(io::IO, b::SurfaceBasis{PD, NN, NM}) where {PD, NN, NM}
-    print(io, "SurfaceBasis{PD = $PD, NN = $NN, NM = $NM}($(typeof(b.domain)))")
+    print(io, "SurfaceBasis{PD = $PD, NN = $NN, NM = $NM}($(b.num_nodes) nodes, $(shape(b.domain)))")
+end
+
+"""
+$(TYPEDSIGNATURES)
+Copy of `b` with node capacity `NN` and monomial capacity `NM`.
+"""
+function pad_basis(b::SurfaceBasis{PD, NN0, NM0}, ::Val{NN}, ::Val{NM}) where {PD, NN0, NM0, NN, NM}
+    if NN < b.num_nodes || NM < NM0
+        throw(ArgumentError("Cannot pad $b to node capacity $NN and monomial capacity $NM"))
+    end
+    E = zeros(Int, PD, NM)
+    E[:, 1:NM0] .= b.exponents
+    C = zeros(NN, NM)
+    C[1:b.num_nodes, 1:NM0] .= b.coeffs[1:b.num_nodes, :]
+    return SurfaceBasis{PD, NN, NM, PD * NM, NN * NM}(
+        SMatrix{PD, NM, Int, PD * NM}(E), SMatrix{NN, NM, Float64, NN * NM}(C),
+        b.num_nodes, b.domain
+    )
 end
 
 function _domain(el::ReferenceFiniteElements.AbstractEdge)
@@ -163,29 +202,26 @@ _domain(::ReferenceFiniteElements.AbstractTri) = TriangleDomain()
 _domain(el) = throw(ArgumentError("Unsupported contact surface element $el"))
 
 # complete monomial set of degree k for the given domain
-function _monomial_exponents(::IntervalDomain, k)
-    return reshape(collect(0:k), 1, k + 1)
-end
-
-function _monomial_exponents(::SquareDomain, k)
-    return hcat([[i, j] for j in 0:k for i in 0:k]...)
-end
-
-function _monomial_exponents(::TriangleDomain, k)
-    return hcat([[i, j] for j in 0:k for i in 0:k - j]...)
+function _monomial_exponents(d::ParametricDomain, k)
+    if d.shape == INTERVAL
+        return reshape(collect(0:k), 1, k + 1)
+    elseif d.shape == SQUARE
+        return hcat([[i, j] for j in 0:k for i in 0:k]...)
+    else
+        return hcat([[i, j] for j in 0:k for i in 0:k - j]...)
+    end
 end
 
 # deterministic, well spread sample points inside the domain
-function _sample_points(d::IntervalDomain, n)
+function _sample_points(d::ParametricDomain{1}, n)
     return [SVector{1, Float64}(d.lo + (d.hi - d.lo) * (i - 0.5) / n) for i in 1:n]
 end
 
-function _sample_points(::SquareDomain, n)
-    m = ceil(Int, sqrt(n))
-    return [SVector{2, Float64}(-1. + 2. * (i - 0.5) / m, -1. + 2. * (j - 0.5) / m) for i in 1:m for j in 1:m]
-end
-
-function _sample_points(::TriangleDomain, n)
+function _sample_points(d::ParametricDomain{2}, n)
+    if d.shape == SQUARE
+        m = ceil(Int, sqrt(n))
+        return [SVector{2, Float64}(-1. + 2. * (i - 0.5) / m, -1. + 2. * (j - 0.5) / m) for i in 1:m for j in 1:m]
+    end
     m = ceil(Int, sqrt(2 * n)) + 1
     pts = SVector{2, Float64}[]
     for i in 1:m, j in 1:m
@@ -198,8 +234,8 @@ function _sample_points(::TriangleDomain, n)
     return pts
 end
 
-_rfe_point(::IntervalDomain, ξ) = ξ[1]
-_rfe_point(::AbstractParametricDomain, ξ) = Vector(ξ)
+_rfe_point(::ParametricDomain{1}, ξ) = ξ[1]
+_rfe_point(::ParametricDomain{2}, ξ) = Vector(ξ)
 
 _eval_monomial(e, ξ) = prod(ξ[d]^e[d] for d in eachindex(ξ))
 
@@ -266,10 +302,10 @@ function SurfaceBasis(el::ReferenceFiniteElements.AbstractElementType)
                 C = A \ C
             end
             C = map(x -> abs(x) < 1.e-13 ? 0. : x, C)
-            return SurfaceBasis{PD, NN, NM, PD * NM, NN * NM, typeof(dom)}(
+            return SurfaceBasis{PD, NN, NM, PD * NM, NN * NM}(
                 SMatrix{PD, NM, Int, PD * NM}(exps),
                 SMatrix{NN, NM, Float64, NN * NM}(C),
-                dom
+                NN, dom
             )
         end
     end
@@ -384,24 +420,16 @@ end
 # Quadrature on surfaces
 ###############################################################################
 """
-$(TYPEDEF)
-Static quadrature rule on the reference domain of a surface element.
+$(TYPEDSIGNATURES)
+Gauss-Legendre rule of degree `q_degree` on the surface element `el` as a
+`PD x NQ` matrix of points and a vector of weights. Plain arrays keep the
+number of points out of the type of a [`ContactSurface`](@ref).
 """
-struct SurfaceQuadrature{PD, NQ}
-    points::SVector{NQ, SVector{PD, Float64}}
-    weights::SVector{NQ, Float64}
+function surface_quadrature(el::ReferenceFiniteElements.AbstractElementType, q_degree::Int)
+    ξs, ws = ReferenceFiniteElements.cell_quadrature_points_and_weights(el, GaussLegendre(q_degree))
+    return Matrix{Float64}(ξs), Vector{Float64}(ws)
 end
 
-num_quadrature_points(::SurfaceQuadrature{PD, NQ}) where {PD, NQ} = NQ
-
-"""
-$(TYPEDSIGNATURES)
-Gauss-Legendre rule of degree `q_degree` on the surface element `el`.
-"""
-function SurfaceQuadrature(el::ReferenceFiniteElements.AbstractElementType, q_degree::Int)
-    ξs, ws = ReferenceFiniteElements.cell_quadrature_points_and_weights(el, GaussLegendre(q_degree))
-    PD = size(ξs, 1)
-    NQ = length(ws)
-    pts = SVector{NQ, SVector{PD, Float64}}([SVector{PD, Float64}(c) for c in eachcol(ξs)])
-    return SurfaceQuadrature{PD, NQ}(pts, SVector{NQ, Float64}(ws))
+@inline function _quadrature_point(points, q, ::Val{PD}) where PD
+    return SVector{PD, eltype(points)}(ntuple(i -> points[i, q], Val(PD)))
 end

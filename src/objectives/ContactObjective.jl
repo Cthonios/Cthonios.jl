@@ -17,7 +17,7 @@ mutable struct ContactObjective{
     RT, RV, A, NF,
     O <: QuasiStaticObjective{RT, RV, A, NF},
     F <: AbstractContactFormulation,
-    C <: NamedTuple
+    C <: AbstractVector{<:ContactPairCache}
 } <: AbstractSolidMechanicsObjective{RT, RV, A}
     "the assembler of the wrapped objective"
     assembler::A
@@ -25,7 +25,7 @@ mutable struct ContactObjective{
     objective::O
     "contact enforcement, e.g. `PenaltyContact(κ)`"
     formulation::F
-    "one `ContactPairCache` per contact pair"
+    "one `ContactPairCache` per contact pair, all of one concrete type"
     contact_caches::C
     "contact energy at the last call to `value`"
     contact_energy::RT
@@ -110,7 +110,7 @@ function _contact_hessian(o::ContactObjective, p, n_unknowns::Int)
     dof = assembler(o).dof
     RT = eltype(o.contact_force)
     Is, Js, Vs = Int[], Int[], RT[]
-    for cache in values(o.contact_caches)
+    for cache in o.contact_caches
         I_c, J_c, V_c = ContactMechanics.contact_stiffness_coo(o.formulation, cache, p.coords, p.field)
         I_c, J_c, V_c = Array(I_c), Array(J_c), Array(V_c)
         for n in eachindex(V_c)

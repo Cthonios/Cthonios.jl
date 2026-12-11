@@ -34,12 +34,22 @@ end
 $(TYPEDSIGNATURES)
 Linearization of the gap between the point `xq` and the primary facet with
 nodal coordinates `xa` at its converged closest point projection `ξa`, with
-`B` the free subspace returned by [`closest_point_projection`](@ref).
+`B` the free subspace returned by [`closest_point_projection`](@ref). Without
+`B` the free subspace is recomputed at `ξa`.
 """
-@inline function GapLinearization(
-    basis_a::SurfaceBasis{PD, NNa}, xa::SMatrix{ND, NNa, T}, xq::SVector{ND, T}, ξa, B
-) where {PD, NNa, ND, T}
+@inline function GapLinearization(basis_a::SurfaceBasis, xa::SMatrix, xq::SVector, ξa)
+    r, A, J = _cpp_gradient_and_hessian(basis_a, xa, xq, ξa)
+    return _build_gap_linearization(basis_a, xa, xq, ξa, A, J, free_subspace(domain(basis_a), ξa, r))
+end
+
+@inline function GapLinearization(basis_a::SurfaceBasis, xa::SMatrix, xq::SVector, ξa, B)
     _, A, J = _cpp_gradient_and_hessian(basis_a, xa, xq, ξa)
+    return _build_gap_linearization(basis_a, xa, xq, ξa, A, J, B)
+end
+
+@inline function _build_gap_linearization(
+    basis_a::SurfaceBasis{PD, NNa}, xa::SMatrix{ND, NNa, T}, xq::SVector{ND, T}, ξa, A, J, B
+) where {PD, NNa, ND, T}
     N = shape_function_values(basis_a, ξa)
     ∇N = shape_function_gradients(basis_a, ξa)
     d = xq - xa * N
@@ -53,46 +63,25 @@ end
 
 @inline _num_y(::GapLinearization{ND, PD, NNa}) where {ND, PD, NNa} = ND * (NNa + 1)
 
-# node k (0 for x_q) and component of entry i of y
-@inline _y_node(::GapLinearization{ND}, i) where ND = (i - 1) ÷ ND
-@inline _y_comp(::GapLinearization{ND}, i) where ND = (i - 1) % ND + 1
-
-# L v
-@inline function _apply_L(lin::GapLinearization{ND, PD, NNa, T}, v::SVector) where {ND, PD, NNa, T}
-    w = SVector{ND, T}(ntuple(i -> v[i], Val(ND)))
-    for k in 1:NNa
-        w = w - lin.N[k] * SVector{ND, T}(ntuple(i -> v[ND * k + i], Val(ND)))
-    end
-    return w
+# A vector in y space viewed as [v_q V_a] with V_a the ND x NNa primary nodal block
+@inline _y_q(::GapLinearization{ND}, v::SVector) where ND = SVector{ND}(ntuple(i -> v[i], Val(ND)))
+@inline function _y_a(::GapLinearization{ND, PD, NNa}, v::SVector) where {ND, PD, NNa}
+    return SMatrix{ND, NNa}(ntuple(i -> v[ND + i], Val(ND * NNa)))
 end
 
-# C v
-@inline function _apply_C(lin::GapLinearization{ND, PD, NNa, T}, v::SVector) where {ND, PD, NNa, T}
-    c = lin.J' * _apply_L(lin, v)
-    for k in 1:NNa
-        vk = SVector{ND, T}(ntuple(i -> v[ND * k + i], Val(ND)))
-        c = c + (lin.r * dot(lin.n, vk)) * SVector{PD, T}(ntuple(j -> lin.∇N[k, j], Val(PD)))
-    end
-    return c
+# L v = v_q - V_a N
+@inline _apply_L(lin::GapLinearization, v::SVector) = _y_q(lin, v) - _y_a(lin, v) * lin.N
+
+# C v = Jᵀ L v + r ∇Nᵀ (V_aᵀ n)
+@inline function _apply_C(lin::GapLinearization, v::SVector)
+    return lin.J' * _apply_L(lin, v) + lin.r * (lin.∇N' * (_y_a(lin, v)' * lin.n))
 end
 
-# Lᵀ w + Cᵀ c, as a vector in y space
-@inline function _apply_LT_CT(lin::GapLinearization{ND, PD, NNa, T}, w::SVector{ND}, c::SVector{PD}) where {ND, PD, NNa, T}
-    Jc = lin.J * c
-    u = w + Jc
-    return SVector{ND * (NNa + 1), T}(ntuple(i -> begin
-        k = _y_node(lin, i)
-        d = _y_comp(lin, i)
-        if k == 0
-            u[d]
-        else
-            ∇Nk_c = zero(T)
-            for j in 1:PD
-                ∇Nk_c += lin.∇N[k, j] * c[j]
-            end
-            -lin.N[k] * u[d] + lin.r * lin.n[d] * ∇Nk_c
-        end
-    end, Val(ND * (NNa + 1))))
+# Lᵀ w + Cᵀ c = [u; -u Nᵀ + r n (∇N c)ᵀ] with u = w + J c
+@inline function _apply_LT_CT(lin::GapLinearization, w::SVector, c::SVector)
+    u = w + lin.J * c
+    Ya = lin.r * lin.n * (lin.∇N * c)' - u * lin.N'
+    return vcat(u, SVector(Ya.data))
 end
 
 """
@@ -114,3 +103,24 @@ Action of the Hessian of the gap with respect to `y = [x_q; x_a]` on `v`.
     # -(1/r) [Lᵀ P L v - Cᵀ M C v]
     return _apply_LT_CT(lin, -Pw / lin.r, MCv / lin.r)
 end
+
+"""
+$(TYPEDEF)
+Projection of one quadrature point of the secondary surface: whether it is in
+contact, the primary facet it projects onto, the gap, the reference measure
+times quadrature weight and the reference coordinates `ξ` of the closest
+point on the primary facet. The gap linearization is rebuilt from `ξ` where
+it is needed, which is cheap next to the projection itself.
+$(TYPEDFIELDS)
+"""
+struct ContactPoint{T, PD}
+    active::Bool
+    primary_facet::Int32
+    gap::T
+    JxW::T
+    ξ::SVector{PD, T}
+end
+
+_value_type(::Type{<:ContactPoint{T}}) where T = T
+
+contact_point_type(::SurfaceBasis{PD}, ::Type{T}) where {PD, T} = ContactPoint{T, PD}

@@ -10,11 +10,18 @@
 # direction pointing out) are removed from the step through the orthonormal
 # basis B of the free subspace.
 
-@inline function _cpp_gradient_and_hessian(
-    basis::SurfaceBasis{PD}, X, x, ξ
+# XC = X * coeffs maps monomials to positions and is fixed for a facet
+@inline function _cpp_gradient_and_hessian(basis::SurfaceBasis, X, x, ξ)
+    return _cpp_gradient_and_hessian_xc(basis, X * basis.coeffs, x, ξ)
+end
+
+@inline function _cpp_gradient_and_hessian_xc(
+    basis::SurfaceBasis{PD}, XC, x, ξ
 ) where PD
-    x_ξ, J, K = surface_geometry(basis, X, ξ)
-    d = x_ξ - x
+    m, dm, ddm = _monomials(basis, ξ)
+    J = XC * dm
+    K = XC * ddm
+    d = XC * m - x
     r = J' * d
     Kd = K' * d # PD^2 vector of d ⋅ ∂²x/∂ξ_i∂ξ_j
     H = J' * J + SMatrix{PD, PD, eltype(Kd), PD * PD}(Kd.data)
@@ -44,8 +51,9 @@ identity in the interior of the facet, smaller on its boundary).
 ) where PD
     dom = domain(basis)
     ξ = centroid(dom)
+    XC = X * basis.coeffs
     for _ in 1:max_iters
-        r, H, J = _cpp_gradient_and_hessian(basis, X, x, ξ)
+        r, H, J = _cpp_gradient_and_hessian_xc(basis, XC, x, ξ)
         B = free_subspace(dom, ξ, r)
         H_red = B' * H * B + (one(H) - B' * B)
         # fall back to Gauss-Newton far from the solution where the full
@@ -59,7 +67,7 @@ identity in the interior of the facet, smaller on its boundary).
             break
         end
     end
-    r, _, _ = _cpp_gradient_and_hessian(basis, X, x, ξ)
+    r, _, _ = _cpp_gradient_and_hessian_xc(basis, XC, x, ξ)
     B = free_subspace(dom, ξ, r)
     return ξ, B
 end

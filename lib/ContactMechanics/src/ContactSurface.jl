@@ -3,15 +3,23 @@ $(TYPEDEF)
 A contact surface: a set of facets (edges in 2D, faces in 3D) of one element
 type, the static basis used to interpolate them and a quadrature rule.
 
+The type depends on the element type only through the capacities of the
+basis, so surfaces padded to a common capacity (see [`pad_surface`](@ref))
+have the same type. `facets` has one row per node of the capacity; the rows
+of padded nodes repeat the first node of the facet, which carries zero shape
+functions there.
+
 $(TYPEDFIELDS)
 """
 struct ContactSurface{
     B <: SurfaceBasis,
-    Q <: SurfaceQuadrature,
+    RM <: AbstractMatrix{<:Number},
+    RV <: AbstractVector{<:Number},
     IM <: AbstractMatrix{<:Integer}
 }
     basis::B
-    quadrature::Q
+    quadrature_points::RM
+    quadrature_weights::RV
     facets::IM
 end
 
@@ -35,24 +43,8 @@ function ContactSurface(
             "Facets have $(size(facets, 1)) nodes but $surface_element has $(num_surface_nodes(basis))"
         ))
     end
-    quadrature = SurfaceQuadrature(surface_element, q_degree)
-    return ContactSurface(basis, quadrature, convert(Matrix{Int}, facets))
-end
-
-function _sideset_block(mesh, sset_name::String)
-    elems = mesh.sideset_elems[sset_name]
-    blocks = String[]
-    for name in block_names(mesh)
-        if any(in(Set(mesh.element_id_maps[name])), elems)
-            push!(blocks, name)
-        end
-    end
-    if length(blocks) != 1
-        throw(ArgumentError(
-            "Contact sideset $sset_name must lie in exactly one element block, found $(blocks)"
-        ))
-    end
-    return blocks[1]
+    points, weights = surface_quadrature(surface_element, q_degree)
+    return ContactSurface(basis, points, weights, convert(Matrix{Int}, facets))
 end
 
 """
@@ -63,7 +55,7 @@ the sideset lives on; `interp_type` and `p_degree` are interpreted as in
 `FiniteElementContainers.FunctionSpace`.
 """
 function ContactSurface(
-    mesh, sset_name::Union{String, Symbol};
+    mesh, sset_name::String;
     interp_type = Lagrange,
     p_degree::Union{Nothing, Int} = nothing,
     q_degree::Union{Nothing, Int} = nothing
@@ -87,20 +79,64 @@ function ContactSurface(
     return ContactSurface(surface_element, facets; q_degree = q_degree)
 end
 
+"""
+$(TYPEDSIGNATURES)
+Copy of `surf` with its basis padded to node capacity `NN` and monomial
+capacity `NM` (see [`pad_basis`](@ref)).
+"""
+function pad_surface(surf::ContactSurface, nn::Val{NN}, nm::Val{NM}) where {NN, NM}
+    basis = pad_basis(surf.basis, nn, nm)
+    facets = surf.facets[1:num_nodes_per_facet(surf), :]
+    pad = repeat(facets[1:1, :], NN - size(facets, 1))
+    return ContactSurface(basis, surf.quadrature_points, surf.quadrature_weights, vcat(facets, pad))
+end
+
+"""
+$(TYPEDSIGNATURES)
+Pad `surfs` to the largest node and monomial capacity among them so they all
+have the same concrete type.
+"""
+function pad_surfaces(surfs::AbstractVector{<:ContactSurface})
+    if !allequal(map(spatial_dimension, surfs))
+        throw(ArgumentError("Contact surfaces must have the same spatial dimension"))
+    end
+    nn = maximum(s -> node_capacity(s.basis), surfs)
+    nm = maximum(s -> monomial_capacity(s.basis), surfs)
+    return [pad_surface(s, Val(nn), Val(nm)) for s in surfs]
+end
+
+function _sideset_block(mesh, sset_name::String)
+    elems = mesh.sideset_elems[sset_name]
+    blocks = String[]
+    for name in block_names(mesh)
+        if any(in(Set(mesh.element_id_maps[name])), elems)
+            push!(blocks, name)
+        end
+    end
+    if length(blocks) != 1
+        throw(ArgumentError(
+            "Contact sideset $sset_name must lie in exactly one element block, found $(blocks)"
+        ))
+    end
+    return blocks[1]
+end
+
 num_facets(surf::ContactSurface) = size(surf.facets, 2)
-num_nodes_per_facet(surf::ContactSurface) = size(surf.facets, 1)
-num_quadrature_points(surf::ContactSurface) = num_quadrature_points(surf.quadrature)
+num_nodes_per_facet(surf::ContactSurface) = num_surface_nodes(surf.basis)
+num_quadrature_points(surf::ContactSurface) = length(surf.quadrature_weights)
 spatial_dimension(surf::ContactSurface) = spatial_dimension(surf.basis)
+quadrature_point(surf::ContactSurface, q) =
+    _quadrature_point(surf.quadrature_points, q, Val(parametric_dimension(surf.basis)))
+quadrature_weight(surf::ContactSurface, q) = surf.quadrature_weights[q]
 
 function Base.show(io::IO, surf::ContactSurface; tab = "")
     println(io, "$(tab)ContactSurface:")
     println(io, "$(tab)  Number of facets             = $(num_facets(surf))")
     println(io, "$(tab)  Nodes per facet              = $(num_nodes_per_facet(surf))")
     println(io, "$(tab)  Quadrature points per facet  = $(num_quadrature_points(surf))")
-    println(io, "$(tab)  Reference domain             = $(typeof(surf.basis.domain))")
+    println(io, "$(tab)  Reference domain             = $(shape(surf.basis.domain))")
+    println(io, "$(tab)  Node capacity                = $(node_capacity(surf.basis))")
 end
-
-Adapt.@adapt_structure ContactSurface
 
 # nodal coordinates (X + U) of facet f as a static ND x NN matrix
 @inline function facet_coordinates(
@@ -118,9 +154,10 @@ end
 $(TYPEDSIGNATURES)
 Current coordinates of the nodes of facet `f` as an `ND x NN` static matrix.
 `X` and `U` are nodal fields (matrices `ND x num_nodes` or `H1Field`s).
+Columns past the number of facet nodes are padding.
 """
 function facet_coordinates(surf::ContactSurface, X, U, f::Integer)
     ND = spatial_dimension(surf)
-    NN = num_surface_nodes(surf.basis)
+    NN = node_capacity(surf.basis)
     return facet_coordinates(surf.facets, X.data, U.data, f, Val(ND), Val(NN))
 end

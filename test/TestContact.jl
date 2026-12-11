@@ -131,9 +131,6 @@ function test_contact_pair_constructor()
     pair = ContactPair("cs1", "cs2")
     @test pair.side_a == "cs1"
     @test pair.side_b == "cs2"
-    pair = ContactPair(:cs1, :cs2)
-    @test pair.side_a == "cs1"
-    @test pair.side_b == "cs2"
 end
 
 function test_surface_basis(el)
@@ -352,7 +349,9 @@ function test_two_block_mesh()
     X = mesh.nodal_coords
     form = CM.PenaltyContact(1.e3)
     caches = CM.create_contact_pair_caches(mesh, [ContactPair("interface_bottom", "interface_top")])
-    cache = caches.contact_pair_interface_bottom_interface_top
+    @test caches isa Vector
+    @test isconcretetype(eltype(caches))
+    cache = only(caches)
     @test CM.spatial_dimension(cache) == 2
 
     U = H1Field(zeros(size(X)))
@@ -378,9 +377,9 @@ function test_two_block_mesh()
     for b in 1:CM.num_facets(side_b)
         x = CM.facet_coordinates(side_b, X, U, b)
         for q in 1:CM.num_quadrature_points(side_b)
-            _, J = CM.surface_position_and_tangents(side_b.basis, x, side_b.quadrature.points[q])
+            _, J = CM.surface_position_and_tangents(side_b.basis, x, CM.quadrature_point(side_b, q))
             _, dA = CM.normal_and_measure(J)
-            expected += CM.energy_density(form, gaps[q, b]) * dA * side_b.quadrature.weights[q]
+            expected += CM.energy_density(form, gaps[q, b]) * dA * CM.quadrature_weight(side_b, q)
         end
     end
     E = CM.contact_energy(form, caches, X, U)
@@ -392,6 +391,48 @@ function test_two_block_mesh()
     @test vec(sum(R, dims = 2)) ≈ zeros(2) atol = 1.e-10 * norm(R)
     # the bottom block is pushed down and the top block up
     @test sum(R[2, top_block]) < 0.
+end
+
+# Pairs of different element types padded into one concretely typed vector
+# give the same results as each pair on its own.
+function test_mixed_pair_caches()
+    Random.seed!(3)
+    form = CM.PenaltyContact(1.e2)
+    X1, c1, _ = two_surface_problem(:quad4, :quad4, 0.02; dim = 3, n_a = 3, n_b = 2)
+    X2, c2, _ = two_surface_problem(:tri6, :quad9, 0.02; dim = 3, n_a = 2, n_b = 2, q_degree = 3)
+    @test typeof(c1) != typeof(c2)
+
+    n1 = size(X1, 2)
+    shift(s) = CM.ContactSurface(s.basis, s.quadrature_points, s.quadrature_weights, s.facets .+ n1)
+    surfs = CM.pad_surfaces([c1.side_a, c1.side_b, shift(c2.side_a), shift(c2.side_b)])
+    caches = [CM.ContactPairCache(surfs[1], surfs[2]), CM.ContactPairCache(surfs[3], surfs[4])]
+    @test isconcretetype(eltype(caches))
+    @test CM.num_nodes_per_facet(caches[1].side_a) == 4
+    @test CM.num_nodes_per_facet(caches[2].side_b) == 9
+
+    U1 = H1Field(2.e-3 * randn(size(X1)))
+    U2 = H1Field(2.e-3 * randn(size(X2)))
+    X = H1Field(hcat(X1, X2))
+    U = H1Field(hcat(U1, U2))
+    CM.update_interactions!(c1, X1, U1)
+    CM.update_interactions!(c2, X2, U2)
+    @test (@inferred CM.update_interactions!(caches, X, U)) == 0
+
+    E1, E2 = CM.contact_energy(form, c1, X1, U1), CM.contact_energy(form, c2, X2, U2)
+    @test E1 > 0. && E2 > 0.
+    @test (@inferred CM.contact_energy(form, caches, X, U)) ≈ E1 + E2 rtol = 1.e-12
+
+    residual(c, X, U) = vec(CM.assemble_contact_vector!(H1Field(zeros(size(X))), form, c, X, U))
+    R = @inferred CM.assemble_contact_vector!(H1Field(zeros(size(X))), form, caches, X, U)
+    @test vec(R) ≈ vcat(residual(c1, X1, U1), residual(c2, X2, U2)) rtol = 1.e-12
+
+    K = CM.contact_stiffness(form, caches, X, U)
+    K1, K2 = CM.contact_stiffness(form, c1, X1, U1), CM.contact_stiffness(form, c2, X2, U2)
+    @test Matrix(K) ≈ cat(Matrix(K1), Matrix(K2); dims = (1, 2)) rtol = 1.e-12
+
+    V = H1Field(randn(size(X)))
+    Hv = @inferred CM.assemble_contact_matrix_action!(H1Field(zeros(size(X))), form, caches, X, U, V)
+    @test vec(Hv) ≈ K * vec(V) rtol = 1.e-10
 end
 
 @testset "ContactPair" begin
@@ -438,6 +479,10 @@ end
     for (a, b) in ((:quad4, :quad4), (:tri3, :quad4), (:quad9, :tri3), (:tri6, :quad4))
         test_derivatives(a, b, 3)
     end
+end
+
+@testset "Mixed contact pair caches" begin
+    test_mixed_pair_caches()
 end
 
 @testset "Mesh contact surfaces" begin

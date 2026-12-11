@@ -13,7 +13,6 @@ export contact_stiffness
 export create_contact_pair_caches
 export update_interactions!
 
-import Adapt
 import Atomix
 import KernelAbstractions as KA
 using DocStringExtensions
@@ -35,9 +34,9 @@ abstract type AbstractContactFormulation end
 
 include("SurfaceInterpolation.jl")
 include("ContactSurface.jl")
-include("ContactPair.jl")
 include("ClosestPointProjection.jl")
 include("GapLinearization.jl")
+include("ContactPair.jl")
 include("Search.jl")
 include("PenaltyContact.jl")
 include("Assembly.jl")

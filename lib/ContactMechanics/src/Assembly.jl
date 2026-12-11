@@ -40,13 +40,13 @@ end
 # Returns (active, a, ξ_a, B, gap) where gap is Inf without a valid projection.
 @inline function _quadrature_point_projection(
     basis_a::SurfaceBasis{PD, NNa}, basis_b::SurfaceBasis{PD, NNb},
-    quad_b, facets_a, facets_b, interactions,
+    points_b, facets_a, facets_b, interactions,
     X, U, q, b, projection_tolerance
 ) where {PD, NNa, NNb}
     ND = PD + 1
     xb = facet_coordinates(facets_b, X, U, b, Val(ND), Val(NNb))
     T = eltype(xb)
-    xq, Jb = surface_position_and_tangents(basis_b, xb, quad_b.points[q])
+    xq, Jb = surface_position_and_tangents(basis_b, xb, _quadrature_point(points_b, q, Val(PD)))
     nb, _ = normal_and_measure(Jb)
 
     best_a = 0
@@ -87,24 +87,26 @@ end
 end
 
 
-# y = [Σ_i N_i F_b,i; F_a] for a nodal field F (or F + G)
+# y = [Σ_i N_i F_b,i; F_a] for a nodal field F, with Nq the secondary shape
+# function values at the quadrature point
 @inline function _gather_y(
-    basis_a::SurfaceBasis{PD, NNa}, basis_b::SurfaceBasis{PD, NNb},
-    facets_a, facets_b, a, b, ξq, F, G
+    ::SurfaceBasis{PD, NNa}, ::SurfaceBasis{PD, NNb}, facets_a, facets_b, a, b, Nq, F
 ) where {PD, NNa, NNb}
     ND = PD + 1
-    fq = facet_coordinates(facets_b, F, G, b, Val(ND), Val(NNb)) * shape_function_values(basis_b, ξq)
-    fa = facet_coordinates(facets_a, F, G, a, Val(ND), Val(NNa))
+    fq = facet_coordinates(facets_b, F, _Zeros(), b, Val(ND), Val(NNb)) * Nq
+    fa = facet_coordinates(facets_a, F, _Zeros(), a, Val(ND), Val(NNa))
     return vcat(fq, SVector{ND * NNa, eltype(fa)}(fa.data))
 end
 
 # reference measure (length or area) times the quadrature weight
-@inline function _reference_JxW(basis_b::SurfaceBasis{PD, NNb}, quad_b, facets_b, X, b, q) where {PD, NNb}
+@inline function _reference_JxW(
+    basis_b::SurfaceBasis{PD, NNb}, points_b, weights_b, facets_b, X, b, q
+) where {PD, NNb}
     ND = PD + 1
     Xb = facet_coordinates(facets_b, X, _Zeros(), b, Val(ND), Val(NNb))
-    _, J = surface_position_and_tangents(basis_b, Xb, quad_b.points[q])
+    _, J = surface_position_and_tangents(basis_b, Xb, _quadrature_point(points_b, q, Val(PD)))
     _, dA = normal_and_measure(J)
-    return dA * quad_b.weights[q]
+    return dA * weights_b[q]
 end
 
 # stand in for a zero nodal field
@@ -115,10 +117,10 @@ struct _Zeros end
 # local entry i of the facet dof vector z = [x_b (flattened); x_a (flattened)]
 # maps to y entry `yi` with weight `w`, and to the global (flat) dof `k`
 @inline function _local_dof_map(
-    basis_b::SurfaceBasis{PD, NNb}, facets_a, facets_b, a, b, Nq, i
-) where {PD, NNb}
+    basis_b::SurfaceBasis{PD}, facets_a, facets_b, a, b, Nq, i
+) where PD
     ND = PD + 1
-    NB = ND * NNb
+    NB = ND * num_surface_nodes(basis_b)
     if i <= NB
         n = (i - 1) ÷ ND + 1
         d = (i - 1) % ND + 1
@@ -131,8 +133,9 @@ struct _Zeros end
     end
 end
 
-@inline _num_local_dofs(::SurfaceBasis{PD, NNa}, ::SurfaceBasis{PD, NNb}) where {PD, NNa, NNb} =
-    (PD + 1) * (NNa + NNb)
+# padded nodes have no dofs
+@inline _num_local_dofs(basis_a::SurfaceBasis{PD}, basis_b::SurfaceBasis{PD}) where PD =
+    (PD + 1) * (num_surface_nodes(basis_a) + num_surface_nodes(basis_b))
 
 # add the y-space vector r_y to the global vector R
 @inline function _scatter_y!(R, r_y, basis_a, basis_b, facets_a, facets_b, a, b, Nq)
@@ -142,16 +145,18 @@ end
     end
 end
 
-# gap linearization at quadrature point q of secondary facet b and primary
-# facet a, with (ξa, B) from the projection
+# gap linearization of quadrature point q of secondary facet b at its stored
+# projection p, together with the secondary shape function values there
 @inline function _gap_linearization(
     basis_a::SurfaceBasis{PD, NNa}, basis_b::SurfaceBasis{PD, NNb},
-    facets_a, facets_b, a, b, ξq, X, U, ξa, B
+    qpoints_b, facets_a, facets_b, p::ContactPoint, q, b, X, U
 ) where {PD, NNa, NNb}
     ND = PD + 1
-    xq = facet_coordinates(facets_b, X, U, b, Val(ND), Val(NNb)) * shape_function_values(basis_b, ξq)
-    xa = facet_coordinates(facets_a, X, U, a, Val(ND), Val(NNa))
-    return GapLinearization(basis_a, xa, xq, ξa, B)
+    ξq = _quadrature_point(qpoints_b, q, Val(PD))
+    Nq = shape_function_values(basis_b, ξq)
+    xq = facet_coordinates(facets_b, X, U, b, Val(ND), Val(NNb)) * Nq
+    xa = facet_coordinates(facets_a, X, U, Int(p.primary_facet), Val(ND), Val(NNa))
+    return GapLinearization(basis_a, xa, xq, p.ξ), Nq
 end
 
 # action of the quadrature point energy Hessian (in y space) on v,
@@ -164,97 +169,81 @@ end
 
 ###############################################################################
 # Kernels
+#
+# The search candidates and the closest point projection live in one kernel
+# that fills a compact ContactPoint per secondary quadrature point. The energy
+# and its derivatives are light kernels on top of those records which rebuild
+# the gap linearization at the stored projection. Keeping the projection loop
+# and the linearization in separate kernels matters: together they compile
+# several times slower on GPUs than apart.
 ###############################################################################
-@kernel function _gap_kernel!(
-    gaps, basis_a, basis_b, quad_b, facets_a, facets_b, interactions,
+@kernel function _contact_point_kernel!(
+    points, basis_a, basis_b, qpoints_b, weights_b, facets_a, facets_b, interactions,
     X, U, projection_tolerance
 )
     q, b = @index(Global, NTuple)
-    _, _, _, _, g = _quadrature_point_projection(
-        basis_a, basis_b, quad_b, facets_a, facets_b, interactions,
+    active, a, ξa, _, gap = _quadrature_point_projection(
+        basis_a, basis_b, qpoints_b, facets_a, facets_b, interactions,
         X, U, q, b, projection_tolerance
     )
-    gaps[q, b] = g
+    JxW = _reference_JxW(basis_b, qpoints_b, weights_b, facets_b, X, b, q)
+    points[q, b] = eltype(points)(active, a, gap, JxW, ξa)
 end
 
-@kernel function _energy_kernel!(
-    E, form, basis_a, basis_b, quad_b, facets_a, facets_b, interactions,
-    X, U, projection_tolerance
-)
+@kernel function _gap_kernel!(gaps, points)
     q, b = @index(Global, NTuple)
-    active, _, _, _, gap = _quadrature_point_projection(
-        basis_a, basis_b, quad_b, facets_a, facets_b, interactions,
-        X, U, q, b, projection_tolerance
-    )
-    e = zero(eltype(E))
-    if active
-        e = energy_density(form, gap) * _reference_JxW(basis_b, quad_b, facets_b, X, b, q)
-    end
-    E[q, b] = e
+    gaps[q, b] = points[q, b].gap
+end
+
+@kernel function _energy_kernel!(E, form, points)
+    q, b = @index(Global, NTuple)
+    p = points[q, b]
+    E[q, b] = ifelse(p.active, energy_density(form, p.gap) * p.JxW, zero(eltype(E)))
 end
 
 @kernel function _residual_kernel!(
-    R, form, basis_a, basis_b, quad_b, facets_a, facets_b, interactions,
-    X, U, projection_tolerance
+    R, form, points, basis_a, basis_b, qpoints_b, facets_a, facets_b, X, U
 )
     q, b = @index(Global, NTuple)
-    active, a, ξa, B, gap = _quadrature_point_projection(
-        basis_a, basis_b, quad_b, facets_a, facets_b, interactions,
-        X, U, q, b, projection_tolerance
-    )
-    if active
-        ξq = quad_b.points[q]
-        JxW = _reference_JxW(basis_b, quad_b, facets_b, X, b, q)
-        lin = _gap_linearization(basis_a, basis_b, facets_a, facets_b, a, b, ξq, X, U, ξa, B)
-        de, _ = energy_density_derivatives(form, gap)
-        r_y = (de * JxW) * gap_gradient(lin)
-        Nq = shape_function_values(basis_b, ξq)
-        _scatter_y!(R, r_y, basis_a, basis_b, facets_a, facets_b, a, b, Nq)
+    p = points[q, b]
+    if p.active
+        lin, Nq = _gap_linearization(basis_a, basis_b, qpoints_b, facets_a, facets_b, p, q, b, X, U)
+        de, _ = energy_density_derivatives(form, p.gap)
+        r_y = (de * p.JxW) * gap_gradient(lin)
+        _scatter_y!(R, r_y, basis_a, basis_b, facets_a, facets_b, Int(p.primary_facet), b, Nq)
     end
 end
 
 @kernel function _matrix_action_kernel!(
-    Hv, form, basis_a, basis_b, quad_b, facets_a, facets_b, interactions,
-    X, U, V, projection_tolerance
+    Hv, form, points, basis_a, basis_b, qpoints_b, facets_a, facets_b, X, U, V
 )
     q, b = @index(Global, NTuple)
-    active, a, ξa, B, gap = _quadrature_point_projection(
-        basis_a, basis_b, quad_b, facets_a, facets_b, interactions,
-        X, U, q, b, projection_tolerance
-    )
-    if active
-        ξq = quad_b.points[q]
-        JxW = _reference_JxW(basis_b, quad_b, facets_b, X, b, q)
-        lin = _gap_linearization(basis_a, basis_b, facets_a, facets_b, a, b, ξq, X, U, ξa, B)
-        v_y = _gather_y(basis_a, basis_b, facets_a, facets_b, a, b, ξq, V, _Zeros())
-        Kv_y = _quadrature_point_hessian_action(form, lin, v_y, gap, JxW)
-        Nq = shape_function_values(basis_b, ξq)
+    p = points[q, b]
+    if p.active
+        a = Int(p.primary_facet)
+        lin, Nq = _gap_linearization(basis_a, basis_b, qpoints_b, facets_a, facets_b, p, q, b, X, U)
+        v_y = _gather_y(basis_a, basis_b, facets_a, facets_b, a, b, Nq, V)
+        Kv_y = _quadrature_point_hessian_action(form, lin, v_y, p.gap, p.JxW)
         _scatter_y!(Hv, Kv_y, basis_a, basis_b, facets_a, facets_b, a, b, Nq)
     end
 end
 
 @kernel function _stiffness_coo_kernel!(
-    Is, Js, Vs, form, basis_a, basis_b, quad_b, facets_a, facets_b, interactions,
-    X, U, projection_tolerance
+    Is, Js, Vs, form, points, basis_a, basis_b, qpoints_b, facets_a, facets_b, X, U
 )
     q, b = @index(Global, NTuple)
     L = _num_local_dofs(basis_a, basis_b)
-    NQ = length(quad_b.weights)
+    NQ = size(points, 1)
     offset = ((b - 1) * NQ + (q - 1)) * L * L
-    active, a, ξa, B, gap = _quadrature_point_projection(
-        basis_a, basis_b, quad_b, facets_a, facets_b, interactions,
-        X, U, q, b, projection_tolerance
-    )
-    if active
-        ξq = quad_b.points[q]
-        JxW = _reference_JxW(basis_b, quad_b, facets_b, X, b, q)
-        lin = _gap_linearization(basis_a, basis_b, facets_a, facets_b, a, b, ξq, X, U, ξa, B)
-        Nq = shape_function_values(basis_b, ξq)
+    p = points[q, b]
+    if p.active
+        a = Int(p.primary_facet)
+        lin, Nq = _gap_linearization(basis_a, basis_b, qpoints_b, facets_a, facets_b, p, q, b, X, U)
         for j in 1:L
             yj, wj, kj = _local_dof_map(basis_b, facets_a, facets_b, a, b, Nq, j)
             # column yj of the y space Hessian
-            e_j = setindex(zero(gap_gradient(lin)), one(gap), yj)
-            K_j = _quadrature_point_hessian_action(form, lin, e_j, gap, JxW)
+            e_j = setindex(zero(gap_gradient(lin)), one(p.gap), yj)
+            K_j = _quadrature_point_hessian_action(form, lin, e_j, p.gap, p.JxW)
             for i in 1:L
                 yi, wi, ki = _local_dof_map(basis_b, facets_a, facets_b, a, b, Nq, i)
                 Is[offset + (j - 1) * L + i] = ki
@@ -275,11 +264,35 @@ end
 # Host side API
 ###############################################################################
 _kernel_args(cache::ContactPairCache) = (
-    cache.side_a.basis, cache.side_b.basis, cache.side_b.quadrature,
+    cache.side_a.basis, cache.side_b.basis,
+    cache.side_b.quadrature_points, cache.side_b.quadrature_weights,
     cache.side_a.facets, cache.side_b.facets, cache.interactions
 )
 
 _ndrange(cache::ContactPairCache) = (num_quadrature_points(cache.side_b), num_facets(cache.side_b))
+
+_light_kernel_args(cache::ContactPairCache) = (
+    cache.side_a.basis, cache.side_b.basis, cache.side_b.quadrature_points,
+    cache.side_a.facets, cache.side_b.facets
+)
+
+# Project every secondary quadrature point in the configuration X + U. The
+# records live in the cache unless U has a different element type (e.g. dual
+# numbers), in which case a temporary array is used.
+function _update_contact_points!(cache::ContactPairCache, X, U)
+    backend = KA.get_backend(U)
+    T = promote_type(eltype(X), eltype(U))
+    points = cache.contact_points
+    if T !== _value_type(eltype(points))
+        P = contact_point_type(cache.side_a.basis, T)
+        points = KA.allocate(backend, P, size(points))
+    end
+    _contact_point_kernel!(backend)(
+        points, _kernel_args(cache)..., X, U, cache.projection_tolerance;
+        ndrange = _ndrange(cache)
+    )
+    return points
+end
 
 function _check_fields(cache::ContactPairCache, X::H1Field, U::H1Field)
     if size(X) != size(U)
@@ -302,17 +315,14 @@ function contact_gaps(cache::ContactPairCache, X, U)
     backend = KA.get_backend(U)
     gaps = KA.allocate(backend, eltype(U), _ndrange(cache))
     num_facets(cache.side_b) == 0 && return gaps
-    _gap_kernel!(backend)(
-        gaps, _kernel_args(cache)..., X, U, cache.projection_tolerance;
-        ndrange = _ndrange(cache)
-    )
-    KA.synchronize(backend)
+    points = _update_contact_points!(cache, X, U)
+    _gap_kernel!(backend)(gaps, points; ndrange = _ndrange(cache))
     return gaps
 end
 
 """
 $(TYPEDSIGNATURES)
-Contact energy of a contact pair (or a `NamedTuple` of them) in the
+Contact energy of a contact pair (or a vector of them) in the
 configuration `X + U`. Uses the candidates of the last
 [`update_interactions!`](@ref).
 """
@@ -321,16 +331,17 @@ function contact_energy(form::AbstractContactFormulation, cache::ContactPairCach
     num_facets(cache.side_b) == 0 && return zero(eltype(U))
     backend = KA.get_backend(U)
     E = KA.zeros(backend, eltype(U), _ndrange(cache)...)
-    _energy_kernel!(backend)(
-        E, form, _kernel_args(cache)..., X, U, cache.projection_tolerance;
-        ndrange = _ndrange(cache)
-    )
-    KA.synchronize(backend)
+    points = _update_contact_points!(cache, X, U)
+    _energy_kernel!(backend)(E, form, points; ndrange = _ndrange(cache))
     return sum(E)
 end
 
-function contact_energy(form::AbstractContactFormulation, caches::NamedTuple, X, U)
-    return sum(cache -> contact_energy(form, cache, X, U), values(caches); init = zero(eltype(U)))
+function contact_energy(form::AbstractContactFormulation, caches::AbstractVector{<:ContactPairCache}, X, U)
+    E = zero(eltype(U))
+    for cache in caches
+        E += contact_energy(form, cache, X, U)
+    end
+    return E
 end
 
 """
@@ -343,16 +354,16 @@ function assemble_contact_vector!(R, form::AbstractContactFormulation, cache::Co
     size(R) == size(U) || throw(DimensionMismatch("R and U have different sizes"))
     num_facets(cache.side_b) == 0 && return R
     backend = KA.get_backend(U)
+    points = _update_contact_points!(cache, X, U)
     _residual_kernel!(backend)(
-        R.data, form, _kernel_args(cache)..., X, U, cache.projection_tolerance;
+        R.data, form, points, _light_kernel_args(cache)..., X, U;
         ndrange = _ndrange(cache)
     )
-    KA.synchronize(backend)
     return R
 end
 
-function assemble_contact_vector!(R, form::AbstractContactFormulation, caches::NamedTuple, X, U)
-    for cache in values(caches)
+function assemble_contact_vector!(R, form::AbstractContactFormulation, caches::AbstractVector{<:ContactPairCache}, X, U)
+    for cache in caches
         assemble_contact_vector!(R, form, cache, X, U)
     end
     return R
@@ -371,18 +382,18 @@ function assemble_contact_matrix_action!(
     size(Hv) == size(U) || throw(DimensionMismatch("Hv and U have different sizes"))
     num_facets(cache.side_b) == 0 && return Hv
     backend = KA.get_backend(U)
+    points = _update_contact_points!(cache, X, U)
     _matrix_action_kernel!(backend)(
-        Hv.data, form, _kernel_args(cache)..., X, U, V, cache.projection_tolerance;
+        Hv.data, form, points, _light_kernel_args(cache)..., X, U, V.data;
         ndrange = _ndrange(cache)
     )
-    KA.synchronize(backend)
     return Hv
 end
 
 function assemble_contact_matrix_action!(
-    Hv, form::AbstractContactFormulation, caches::NamedTuple, X, U, V
+    Hv, form::AbstractContactFormulation, caches::AbstractVector{<:ContactPairCache}, X, U, V
 )
-    for cache in values(caches)
+    for cache in caches
         assemble_contact_matrix_action!(Hv, form, cache, X, U, V)
     end
     return Hv
@@ -405,11 +416,11 @@ function contact_stiffness_coo(form::AbstractContactFormulation, cache::ContactP
     Js = KA.allocate(backend, Int, n)
     Vs = KA.allocate(backend, eltype(U), n)
     NF == 0 && return Is, Js, Vs
+    points = _update_contact_points!(cache, X, U)
     _stiffness_coo_kernel!(backend)(
-        Is, Js, Vs, form, _kernel_args(cache)..., X, U, cache.projection_tolerance;
+        Is, Js, Vs, form, points, _light_kernel_args(cache)..., X, U;
         ndrange = (NQ, NF)
     )
-    KA.synchronize(backend)
     return Is, Js, Vs
 end
 
@@ -421,17 +432,14 @@ Contact stiffness (Hessian of the contact energy with respect to `U`) as a
 assembled on the host.
 """
 function contact_stiffness(form::AbstractContactFormulation, cache::ContactPairCache, X, U)
-    return contact_stiffness(form, (cache,), X, U)
+    return contact_stiffness(form, [cache], X, U)
 end
 
-function contact_stiffness(
-    form::AbstractContactFormulation,
-    caches::Union{NamedTuple, Tuple}, X, U
-)
+function contact_stiffness(form::AbstractContactFormulation, caches::AbstractVector{<:ContactPairCache}, X, U)
     n_dofs = length(U)
     T = eltype(U)
     Is, Js, Vs = Int[], Int[], T[]
-    for cache in values(caches)
+    for cache in caches
         I_c, J_c, V_c = contact_stiffness_coo(form, cache, X, U)
         append!(Is, Array(I_c))
         append!(Js, Array(J_c))

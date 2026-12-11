@@ -41,12 +41,11 @@ function _facet_bounding_boxes!(boxes, surf::ContactSurface, X, U, tol)
     nf == 0 && return boxes
     backend = KA.get_backend(boxes)
     ND = spatial_dimension(surf)
-    NN = num_surface_nodes(surf.basis)
+    NN = node_capacity(surf.basis)
     _facet_bounding_boxes_kernel!(backend)(
         boxes, surf.facets, X, U, tol, Val(ND), Val(NN);
         ndrange = nf
     )
-    KA.synchronize(backend)
     return boxes
 end
 
@@ -95,7 +94,6 @@ function update_interactions!(cache::ContactPairCache, X, U)
             interactions, num_interactions, contacts;
             ndrange = length(contacts)
         )
-        KA.synchronize(backend)
     end
 
     n_overflow = count(>(max_neighbors(cache)), num_interactions)
@@ -107,9 +105,9 @@ function update_interactions!(cache::ContactPairCache, X, U)
     return n_overflow
 end
 
-function update_interactions!(caches::NamedTuple, X, U)
+function update_interactions!(caches::AbstractVector{<:ContactPairCache}, X, U)
     n = 0
-    for cache in values(caches)
+    for cache in caches
         n += update_interactions!(cache, X, U)
     end
     return n
