@@ -33,7 +33,7 @@ FiniteElementSolvers = {path = "lib/FiniteElementSolvers"}
 
 [compat]
 Aqua = "0.8"
-ConstitutiveModels = "0.4.4"
+ConstitutiveModels = "0.4"
 ContactMechanics = "0.1"
 Distributions = "0.25"
 DocStringExtensions = "0.9"
@@ -43,7 +43,7 @@ FiniteElementSolvers = "0.1"
 ForwardDiff = "1"
 Gmsh = "0.3.1"
 KernelAbstractions = "0.9"
-Krylov = "0.10.12"
+Krylov = "0.10.12 - 0.10"
 LinearAlgebra = "1"
 Printf = "1"
 Random = "1"
