@@ -31,6 +31,7 @@ export initialize!
 
 # re-exports from ContactMechanics
 export ContactPair
+export BarrierContact
 export PenaltyContact
 
 # objectives

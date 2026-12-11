@@ -264,6 +264,8 @@ struct TrustRegionSolver{
     cauchy_point::CauchyPoint{RV}
     dogleg_step::DogLegStep{RV}
     model_problem::TrustRegionModelProblem{RV}
+    "gradient at the accepted iterate"
+    gradient::RV
     objective::Objective
     settings::TrustRegionSolverSettings
     timer::TimerOutput
@@ -294,10 +296,11 @@ function TrustRegionSolver(
             create_unknowns(objective),
             timer
         )
+        g = create_unknowns(objective)
     end
 
     return TrustRegionSolver(
-        cauchy_point, dogleg_step, model_problem,
+        cauchy_point, dogleg_step, model_problem, g,
         objective,
         settings, timer
     )
@@ -372,7 +375,9 @@ function solve!(solver::TrustRegionSolver, objective, Uu, p, P)
 
         # calculate initial objective and gradient
         o = value(objective, Uu, p)
-        g = gradient(objective, Uu, p)
+        # gradient may return assembler storage, which every trial gradient
+        # overwrites; g must stay the gradient at the accepted iterate
+        g = copyto!(solver.gradient, gradient(objective, Uu, p))
         g_norm = norm(g)
 
         if solver.settings.verbose

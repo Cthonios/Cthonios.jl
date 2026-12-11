@@ -298,9 +298,8 @@ function test_flat_penetration(type_a, type_b, dim)
     @test iszero(CM.contact_stiffness(form, cache, X, U))
 end
 
-function test_derivatives(type_a, type_b, dim)
+function test_derivatives(type_a, type_b, dim; form = CM.PenaltyContact(1.e2))
     Random.seed!(42)
-    form = CM.PenaltyContact(1.e2)
     X, cache, _ = two_surface_problem(type_a, type_b, 0.02; dim = dim, n_a = 3, n_b = 2)
     U = H1Field(2.e-3 * randn(size(X)))
     CM.update_interactions!(cache, X, U)
@@ -322,6 +321,51 @@ function test_derivatives(type_a, type_b, dim)
     Hv = H1Field(zeros(size(X)))
     CM.assemble_contact_matrix_action!(Hv, form, cache, X, U, V)
     @test vec(Hv) ≈ K * vec(V) rtol = 1.e-10
+end
+
+# OptimiSM's barrier: κ (1/ĝ + ĝ - 2) with ĝ = 1 + g/δ in overlap, infinite
+# once the overlap reaches δ and a penalty of 2κ/δ² for small overlaps.
+function test_barrier_density()
+    κ, δ = 2.5, 0.1
+    form = CM.BarrierContact(κ, δ)
+    @test form isa CM.BarrierContact{Float64}
+    @test_throws ArgumentError CM.BarrierContact(1., 0.)
+    for g in (-0.09, -0.05, -0.01, -1.e-4)
+        ĝ = 1. + g / δ
+        @test CM.energy_density(form, g) ≈ κ * (1. / ĝ + ĝ - 2.)
+        de, d2e = CM.energy_density_derivatives(form, g)
+        @test de ≈ ForwardDiff.derivative(x -> CM.energy_density(form, x), g)
+        @test d2e ≈ ForwardDiff.derivative(x -> CM.energy_density_derivatives(form, x)[1], g)
+        @test CM.contact_pressure(form, g) ≈ -de
+        @test CM.contact_pressure(form, g) > 0.
+    end
+    for g in (0., 1.e-3, Inf)
+        @test CM.energy_density(form, g) == 0.
+        @test CM.energy_density_derivatives(form, g) == (0., 0.)
+    end
+    @test CM.energy_density(form, -δ) == Inf
+    @test CM.energy_density(form, -2δ) == Inf
+    g = -1.e-5
+    @test CM.energy_density(form, g) ≈ CM.energy_density(CM.PenaltyContact(2κ / δ^2), g) rtol = 1.e-3
+end
+
+# flat overlap below and beyond the barrier
+function test_barrier_flat_penetration()
+    κ, δ = 1., 0.05
+    form = CM.BarrierContact(κ, δ)
+    for pen in (0.01, 0.04)
+        X, cache, area = two_surface_problem(:edge2, :edge3, pen)
+        U = H1Field(zeros(size(X)))
+        CM.update_interactions!(cache, X, U)
+        ĝ = 1. - pen / δ
+        @test CM.contact_energy(form, cache, X, U) ≈ κ * (1. / ĝ + ĝ - 2.) * area rtol = 1.e-10
+        R = CM.assemble_contact_vector!(H1Field(zeros(size(X))), form, cache, X, U)
+        @test vec(sum(R, dims = 2)) ≈ zeros(2) atol = 1.e-10 * norm(R)
+    end
+    X, cache, _ = two_surface_problem(:edge2, :edge2, 1.5 * δ)
+    U = H1Field(zeros(size(X)))
+    CM.update_interactions!(cache, X, U)
+    @test CM.contact_energy(form, cache, X, U) == Inf
 end
 
 # Boundary of the strip [0, L] x [0, t] as one closed surface of edges with
@@ -546,6 +590,15 @@ end
     for (a, b) in ((:quad4, :quad4), (:tri3, :quad4), (:quad9, :tri3), (:tri6, :quad4))
         test_derivatives(a, b, 3)
     end
+end
+
+@testset "Barrier contact" begin
+    test_barrier_density()
+    test_barrier_flat_penetration()
+    form = CM.BarrierContact(1., 0.05)
+    test_derivatives(:edge2, :edge2, 2; form = form)
+    test_derivatives(:edge3, :edge2, 2; form = form)
+    test_derivatives(:quad4, :tri3, 3; form = form)
 end
 
 @testset "Self contact" begin

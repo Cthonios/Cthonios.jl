@@ -1,6 +1,7 @@
 module ContactMechanics
 
 export AbstractContactFormulation
+export BarrierContact
 export ContactPair
 export ContactPairCache
 export ContactSurface
@@ -39,6 +40,7 @@ include("GapLinearization.jl")
 include("ContactPair.jl")
 include("Search.jl")
 include("PenaltyContact.jl")
+include("BarrierContact.jl")
 include("Assembly.jl")
 
 end # module ContactMechanics

@@ -11,8 +11,10 @@ Dirichlet values are applied, and again after the predictor of an
 but points still enter and leave contact.
 
 The tangent predictor only sees the bulk stiffness, so it can predict
-penetration that the nonlinear solve then removes. `NoPredictor` is the
-safer choice when contact changes much within a step.
+penetration that the nonlinear solve then removes. A prediction where the
+objective is infinite (past the barrier of `BarrierContact`) is halved until
+it is finite. `NoPredictor` is the safer choice when contact changes much
+within a step.
 
 Self contact is a `ContactPair` of a sideset with itself.
 $(TYPEDFIELDS)
@@ -27,7 +29,7 @@ mutable struct ContactObjective{
     assembler::A
     "the wrapped bulk objective"
     objective::O
-    "contact enforcement, e.g. `PenaltyContact(κ)`"
+    "contact enforcement, e.g. `PenaltyContact(κ)` or `BarrierContact(κ, δ)`"
     formulation::F
     "one `ContactPairCache` per contact pair, all of one concrete type"
     contact_caches::C
@@ -219,11 +221,31 @@ function FES.solve!(solver::FES.ImplicitSolver, o::ContactObjective, u, p)
     P = solver.preconditioner
     @info "ImplicitSolver"
     @info "  Predictor"
+    u_start = copy(u)
     solve!(solver.predictor, o, u, p, P)
-    FEC._update_for_assembly!(p, o.assembler.dof, u)
-    update_contact_interactions!(o, p)
+    _back_off_prediction!(o, u, u_start, p)
     @info "  Nonlinear solve"
     solve!(solver.nonlinear_solver, o, u, p, P)
+    return nothing
+end
+
+# A predictor blind to contact can step past a barrier (e.g. BarrierContact),
+# where the objective is infinite. The predicted increment is halved until
+# the objective is finite.
+function _back_off_prediction!(o::ContactObjective, u, u_start, p; max_halvings::Int = 10)
+    for n in 0:max_halvings
+        FEC._update_for_assembly!(p, o.assembler.dof, u)
+        update_contact_interactions!(o, p)
+        if isfinite(value(o, u, p))
+            n > 0 && @info "  Predicted increment scaled by $(0.5^n) to stay inside the contact barrier"
+            return nothing
+        end
+        @. u = 0.5 * (u + u_start)
+    end
+    copyto!(u, u_start)
+    FEC._update_for_assembly!(p, o.assembler.dof, u)
+    update_contact_interactions!(o, p)
+    @warn "Prediction discarded: the objective is not finite along the predicted increment"
     return nothing
 end
 
