@@ -19,6 +19,11 @@ which can stall the `AugmentedLagrangeSolver` at tight tolerances. In 2D
 frictional examples are a good start: `tol = 2.e-7`, `penalty_scaling = 1.1`,
 `target_constraint_decrease_factor = 0.9` and the subproblem settings
 `tol = 1.e-7` and `max_trust_iters = 500`.
+
+In 3D there is no smoothing, and interfaces have more quadrature points
+than nodes, so the multipliers converge slowly near the solution. A moderate
+penalty and a looser `tol` on fine meshes help, see
+`examples/mechanics/four_block_3d`.
 $(TYPEDFIELDS)
 """
 struct ContactConstraint{
