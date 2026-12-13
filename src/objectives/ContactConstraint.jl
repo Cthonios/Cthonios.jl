@@ -14,14 +14,15 @@ the multipliers ``\\lambda_q`` as normal forces and the slip ``\\tau_q``
 measured from the closest points at the end of the last load step.
 
 The gap has kinks where a point slides from one primary facet to the next,
-which can stall the `AugmentedLagrangeSolver` at tight tolerances. In 2D
-`gap_smoothing` removes them as OptimiSM does. The settings of OptimiSM's
-frictional examples are a good start: `tol = 2.e-7`, `penalty_scaling = 1.1`,
+which can stall the `AugmentedLagrangeSolver` at tight tolerances.
+`gap_smoothing` removes them, in 2D as OptimiSM does and in 3D by blending the
+gaps of adjacent facets. The settings of OptimiSM's frictional examples are a
+good start: `tol = 2.e-7`, `penalty_scaling = 1.1`,
 `target_constraint_decrease_factor = 0.9` and the subproblem settings
 `tol = 1.e-7` and `max_trust_iters = 500`.
 
-In 3D there is no smoothing, and interfaces have more quadrature points
-than nodes, so the multipliers converge slowly near the solution. A moderate
+Interfaces with more quadrature points than nodes, common in 3D, also slow
+down the multipliers near the solution, with or without smoothing. A moderate
 penalty and a looser `tol` on fine meshes help, see
 `examples/mechanics/four_block_3d`.
 $(TYPEDFIELDS)

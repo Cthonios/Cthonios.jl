@@ -67,6 +67,16 @@ function test_contact_gpu(ArrayType)
     CM.update_interactions!(gc, gX, gU)
     @test Array(gc.interactions) == c.interactions
     test_gaps_gpu(ArrayType, [c], [gc], X, U, V)
+
+    # gaps blended over several facets in 3D. the order of the facets is that
+    # of the search, which is done on the host since it varies on the device.
+    # two triangles keep the device compile time down
+    X, c, _ = two_surface_problem(:tri3, :tri3, 0.02; dim = 3, n_a = 1, n_b = 2)
+    c = CM.ContactPairCache(c.side_a, c.side_b; gap_smoothing = 0.1)
+    U, V = H1Field(1.e-2 * randn(size(X))), H1Field(randn(size(X)))
+    CM.update_interactions!(c, X, U)
+    test_gaps_gpu(ArrayType, [c], [adapt(ArrayType, c)], X, U, V)
+    @test any(>(0), c.smoothing_facets[2:2:end, :])
 end
 
 # gap constraints and their derivatives agree with those on the host

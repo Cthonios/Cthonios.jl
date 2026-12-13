@@ -138,12 +138,12 @@ function test_constrained_predictor(friction)
     @test norm(FES.gradient(o, u, p)) < 1.e-2 * g0
 end
 
-# the coarse 3D stack of soft and stiff blocks of examples/mechanics/four_block_3d
+# examples/mechanics/four_block_3d on a coarser mesh
 function four_block_helper(
     δ, n_steps; friction = [CoulombFriction(μ, 1.e-4) for μ in (0.25, 0.65, 0.45)],
     press = t -> t, drag = (0., 0.), shear = t -> 0., total_slip = false
 )
-    mesh_file = dirname(@__DIR__) * "/examples/mechanics/four_block_3d/four_block.geo"
+    mesh_file = (@__DIR__) * "/mesh/four_block.geo"
     output_file = joinpath(mktempdir(), "four_block.exo")
     material(E) = Dict{String, Any}("density" => 1., "Young's modulus" => E, "Poisson's ratio" => 0.3)
     physics = SolidMechanics(ThreeDimensional(), Hyperelastic(NeoHookean()))

@@ -20,6 +20,7 @@ export update_interactions!
 export update_normal_forces!
 
 import Atomix
+import ForwardDiff
 import KernelAbstractions as KA
 using DocStringExtensions
 using FiniteElementContainers
@@ -49,6 +50,7 @@ include("BarrierContact.jl")
 include("Assembly.jl")
 include("GapConstraint.jl")
 include("SmoothedGap.jl")
+include("PatchGap.jl")
 include("Friction.jl")
 
 end # module ContactMechanics

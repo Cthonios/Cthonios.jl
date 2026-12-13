@@ -358,6 +358,105 @@ function test_smoothed_gap_assembly()
     @test_throws ArgumentError nearest_smoothed_cache(c)
 end
 
+# assembled derivatives of the gaps blended in 3D against finite differences
+function test_patch_gap_assembly(type_a, type_b)
+    Random.seed!(4)
+    X, c, _ = two_surface_problem(type_a, type_b, 0.02; dim = 3, n_a = 3, n_b = 3, q_degree = 2)
+    smoothed(τ) = CM.ContactPairCache(c.side_a, c.side_b; gap_smoothing = τ)
+    c, sharp = smoothed(0.1), smoothed(0.)
+    gaps(u, cache = c) = vec(copy(CM.signed_gaps!(zeros(size(c.contact_points)), cache, X, u, 1.)))
+
+    # a flat surface stays as it is
+    U = H1Field(zeros(size(X)))
+    CM.update_interactions!(c, X, U)
+    @test gaps(U) ≈ fill(-0.02, length(c.contact_points)) rtol = 1.e-12
+
+    U = H1Field(1.e-2 * randn(size(X)))
+    CM.update_interactions!(c, X, U)
+    CM.update_interactions!(sharp, X, U)
+    g = gaps(U)
+    K = size(c.smoothing_facets, 1) ÷ size(c.contact_points, 1)
+    num_blended = count(>(0), reshape(c.smoothing_facets, K, :), dims = 1)
+    @test maximum(num_blended) > 2
+    @test g[vec(num_blended .== 1)] ≈ gaps(U, sharp)[vec(num_blended .== 1)] rtol = 1.e-12
+    @test !(g ≈ gaps(U, sharp))
+
+    w, V = randn(size(c.contact_points)), H1Field(randn(size(X)))
+    function force(u)
+        gaps(u)
+        return vec(CM.gap_vjp!(H1Field(zeros(size(X))), c, X, u, w))
+    end
+    h = 1.e-7
+    dir(s) = H1Field(U + s * V)
+    dg = (gaps(dir(h)) - gaps(dir(-h))) / 2h
+    df = (force(dir(h)) - force(dir(-h))) / 2h
+    f = force(U)
+    Jv = CM.gap_jvp!(zeros(size(w)), c, X, U, V)
+    Hv = vec(CM.gap_hvp!(H1Field(zeros(size(X))), c, X, U, w, V))
+    @test vec(Jv) ≈ dg rtol = 1.e-6
+    @test dot(f, vec(V)) ≈ dot(w, Jv) rtol = 1.e-10
+    @test Hv ≈ df rtol = 1.e-5
+    n = length(U)
+    function dense((Is, Js, Vs), m)
+        A = zeros(m, n)
+        foreach((i, j, v) -> A[i, j] += v, Is, Js, Vs)
+        return A
+    end
+    @test dense(CM.gap_jacobian_coo(c, X, U), length(w)) * vec(V) ≈ vec(Jv) rtol = 1.e-10
+    H = dense(CM.gap_hessian_coo(c, X, U, w), n)
+    @test H ≈ H' rtol = 1.e-10
+    @test H * vec(V) ≈ Hv rtol = 1.e-10
+end
+
+# slide a point over a bump, across edges, vertices and along the rim: the
+# gap and its gradient have no jumps, unlike without smoothing
+function test_patch_gap_continuity(type)
+    X, facets = plane_surface(type, 0., 2., 4, 0., 2., 4, 0.)
+    X[3, :] .= 0.1 .* cos.(1.3 .* X[1, :]) .* cos.(1.7 .* X[2, :])
+    n_a = size(X, 2)
+    X = H1Field(hcat(X, [0. 0. 1.e-3; 0. 1.e-3 0.; 0. 0. 0.]))
+    side_a = CM.ContactSurface(_surface_element[type], facets)
+    side_b = CM.ContactSurface(Tri{Lagrange, 1}(), reshape(n_a .+ [1, 2, 3], 3, 1); q_degree = 1)
+    # largest jump of the gap and its gradient between points 1e-6 apart
+    function jump(x0, x1, τ)
+        cache = CM.ContactPairCache(side_a, side_b; gap_smoothing = τ)
+        function evaluate(s)
+            U = H1Field(zeros(size(X)))
+            U[:, n_a + 1:end] .= x0 + s * (x1 - x0)
+            CM.update_interactions!(cache, X, U)
+            g = CM.signed_gaps!(zeros(1, 1), cache, X, U, NaN)
+            return vcat(vec(g), vec(CM.gap_vjp!(H1Field(zeros(size(X))), cache, X, U, ones(1, 1))))
+        end
+        # bisect the interval with the largest change
+        worst = 0.
+        for s in range(0., 1., length = 101)[1:end - 1]
+            lo, hi = s, s + 0.01
+            v_lo, v_hi = evaluate(lo), evaluate(hi)
+            while hi - lo > 1.e-6
+                mid = (lo + hi) / 2
+                v = evaluate(mid)
+                if norm(v - v_lo) > norm(v_hi - v)
+                    hi, v_hi = mid, v
+                else
+                    lo, v_lo = mid, v
+                end
+            end
+            worst = max(worst, norm(v_hi - v_lo))
+        end
+        return worst
+    end
+    z = 0.1 * cos(1.3) * cos(1.7)
+    paths = (
+        ([0.4, 0.3, 0.05], [1.6, 1.7, z]),    # near the vertex at (1, 1)
+        ([0.45, 0.52, 0.06], [1.6, 0.48, 0.]), # along an edge
+        ([0.3, -0.02, 0.1], [1.7, -0.02, -0.06]) # past the rim
+    )
+    for (x0, x1) in paths
+        @test jump(x0, x1, 0.1) < 1.e-4
+        @test jump(x0, x1, 0.) > 1.e-3
+    end
+end
+
 # the BVH search finds a superset of the facets whose grown bounding boxes
 # overlap and every pair it finds does overlap
 function test_search_against_brute_force(dim)
@@ -776,6 +875,11 @@ end
     test_signed_gap_linearization()
     test_smoothed_gap_linearization()
     test_smoothed_gap_assembly()
+    for (a, b) in ((:quad4, :quad4), (:tri3, :quad4), (:tri6, :tri3), (:quad9, :quad4))
+        test_patch_gap_assembly(a, b)
+    end
+    test_patch_gap_continuity(:quad4)
+    test_patch_gap_continuity(:tri3)
 end
 
 @testset "Contact search" begin

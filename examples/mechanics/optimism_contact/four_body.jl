@@ -1,9 +1,6 @@
 using ConstitutiveModels
 using Cthonios
 
-# OptimiSM's FourBodyContact example: a stack of alternately soft and stiff
-# blocks is compressed, with friction between them.
-
 # file management
 mesh_file = Base.source_dir() * "/four_body.geo"
 output_file = splitext(mesh_file)[1] * "-output.exo"
@@ -81,7 +78,8 @@ nonlinear_solver = AugmentedLagrangeSolver(
     use_second_order_update = false,
     penalty_scaling = 1.01,
     target_constraint_decrease_factor = 0.9,
-    tol = 2.e-7,
+    # tol = 2.e-7,
+    tol = 2.e-5,
     subproblem_settings = (;
         use_incremental_objective = true,
         use_preconditioned_inner_product_for_cg = false,
@@ -89,7 +87,7 @@ nonlinear_solver = AugmentedLagrangeSolver(
         tr_size = 0.05,
         min_tr_size = 1.e-15,
         tol = 1.e-7,
-        verbose = false
+        verbose = true
     )
 )
 solver = ImplicitSolver(nonlinear_solver, preconditioner, predictor; timer = timer)

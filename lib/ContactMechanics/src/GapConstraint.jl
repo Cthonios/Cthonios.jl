@@ -84,9 +84,10 @@ boundary, by Newton's method from the closest point `ξ` on the facet.
     return ξ
 end
 
-# The primary facet of quadrature point q of facet b (the closest two with
+# The primary facet of quadrature point q of facet b (a tuple of them with
 # smoothing), the gap linearization there and the secondary shape functions.
-# `second` is nothing without smoothing, else (second_facets, τ).
+# `second` is nothing without smoothing, else (smoothing_facets, τ) in 2D and
+# the data in PatchGap.jl in 3D.
 @inline function _signed_gap_linearization(
     basis_a::SurfaceBasis{PD, NNa}, basis_b::SurfaceBasis{PD, NNb},
     qpoints_b, facets_a, facets_b, second::Nothing, p::ContactPoint, q, b, X, U
@@ -251,7 +252,18 @@ end
     end
 end
 
-# kernel for the second facets and the smoothed gaps, after the one above
+@inline function _select_smoothing_facets!(
+    second::Tuple, basis_a, basis_b, qpoints_b, facets_a, facets_b, interactions,
+    X, U, q, b, projection_tolerance, a0
+)
+    second[1][q, b] = _second_facet(
+        basis_a, basis_b, qpoints_b, facets_a, facets_b, interactions,
+        X, U, q, b, projection_tolerance, a0
+    )
+    return nothing
+end
+
+# kernel for the blended facets and the smoothed gaps, after the one above
 @kernel function _smoothed_gap_kernel!(
     points, second, basis_a, basis_b, qpoints_b, facets_a, facets_b, interactions,
     X, U, projection_tolerance
@@ -259,8 +271,8 @@ end
     q, b = @index(Global, NTuple)
     p = points[q, b]
     if p.active
-        second[1][q, b] = _second_facet(
-            basis_a, basis_b, qpoints_b, facets_a, facets_b, interactions,
+        _select_smoothing_facets!(
+            second, basis_a, basis_b, qpoints_b, facets_a, facets_b, interactions,
             X, U, q, b, projection_tolerance, Int(p.primary_facet)
         )
         _, lin, _ = _signed_gap_linearization(basis_a, basis_b, qpoints_b, facets_a, facets_b, second, p, q, b, X, U)
@@ -275,8 +287,12 @@ end
 ###############################################################################
 # Host side API
 ###############################################################################
-_second_facets(cache::ContactPairCache) =
-    cache.gap_smoothing > 0 ? (cache.second_facets, cache.gap_smoothing) : nothing
+function _second_facets(cache::ContactPairCache)
+    cache.gap_smoothing > 0 || return nothing
+    spatial_dimension(cache) == 2 && return (cache.smoothing_facets, cache.gap_smoothing)
+    K = size(cache.smoothing_facets, 1) ÷ size(cache.contact_points, 1)
+    return (cache.smoothing_facets, cache.rim_edges, cache.gap_smoothing, Val(K))
+end
 
 # refill the records of the cache with the projections that define the gaps
 function _update_gap_points!(cache::ContactPairCache, X, U)
