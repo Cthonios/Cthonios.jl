@@ -19,9 +19,7 @@ every other formulation. With ``\\kappa = 1`` the integrand matches OptimiSM.
 $(TYPEDFIELDS)
 """
 struct BarrierContact{T <: Number} <: AbstractContactFormulation
-    "energy per unit area scale ``\\kappa``"
     stiffness::T
-    "largest overlap allowed ``\\delta``"
     max_overlap::T
 
     function BarrierContact(stiffness::Number, max_overlap::Number)

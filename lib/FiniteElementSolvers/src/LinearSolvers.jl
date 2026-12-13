@@ -46,10 +46,10 @@ struct KrylovSolver{
     end
 end
 
-function solve!(solver::KrylovSolver, H::AbstractMatrix, g, P)
+function solve!(solver::KrylovSolver, H::AbstractMatrix, g, P; kwargs...)
     @timeit solver.timer "KrylovSolver - solve!" begin
         @timeit solver.timer "krylov_solve! - here" begin
-            Krylov.krylov_solve!(solver.workspace, H, g, M = P, ldiv = true)
+            Krylov.krylov_solve!(solver.workspace, H, g; M = P, ldiv = true, kwargs...)
         end
         Δu, stats = Krylov.results(solver.workspace)
         return Δu

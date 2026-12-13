@@ -75,12 +75,51 @@ end
     end
 end
 
+# squared distance between the closest nodes of facets a and b
+@inline function _node_distance_sq(facets_a, a, facets_b, b, X, U, ::Val{ND}, ::Val{NNa}, ::Val{NNb}) where {ND, NNa, NNb}
+    xa = facet_coordinates(facets_a, X, U, a, Val(ND), Val(NNa))
+    xb = facet_coordinates(facets_b, X, U, b, Val(ND), Val(NNb))
+    d = typemax(eltype(xa))
+    for j in 1:NNb, i in 1:NNa
+        v = xa[:, i] - xb[:, j]
+        d = min(d, dot(v, v))
+    end
+    return d
+end
+
+# the candidates of facet b are the closest facets by node distance, in order
+@kernel function _nearest_interactions_kernel!(
+    interactions, num_interactions, facets_a, facets_b, X, U, nd, nna::Val{NNa}, nnb::Val{NNb}
+) where {NNa, NNb}
+    b = @index(Global)
+    last_d, last_a = typemin(eltype(X)), 0
+    n = 0
+    for slot in axes(interactions, 1)
+        best_d, best_a = typemax(eltype(X)), 0
+        for a in axes(facets_a, 2)
+            if !_shares_node(facets_a, a, facets_b, b, nna, nnb)
+                d = _node_distance_sq(facets_a, a, facets_b, b, X, U, nd, nna, nnb)
+                if (d, a) > (last_d, last_a) && d < best_d
+                    best_d, best_a = d, a
+                end
+            end
+        end
+        best_a == 0 && break
+        interactions[slot, b] = best_a
+        last_d, last_a = best_d, best_a
+        n = slot
+    end
+    num_interactions[b] = n
+end
+
 """
 $(TYPEDSIGNATURES)
 Broad phase search: find the candidate primary facets of every secondary
 facet in the current configuration `X + U` with a BVH from ImplicitBVH.jl.
 Facets that share a node are never candidates, so a pair of one sideset with
 itself (self contact) needs no special treatment.
+With an infinite `search_tolerance` the candidates are the `max_neighbors`
+facets with the closest nodes instead, found by brute force as in OptimiSM.
 Call this whenever the configuration has changed enough that new facets may
 come into contact, e.g. at the start of every load step.
 
@@ -96,6 +135,16 @@ function update_interactions!(cache::ContactPairCache, X, U)
     fill!(num_interactions, 0)
 
     if num_facets(cache.side_a) == 0 || num_facets(cache.side_b) == 0
+        return 0
+    end
+
+    if isinf(cache.search_tolerance)
+        _nearest_interactions_kernel!(KA.get_backend(interactions))(
+            interactions, num_interactions, cache.side_a.facets, cache.side_b.facets, X, U,
+            Val(spatial_dimension(cache)), Val(node_capacity(cache.side_a.basis)),
+            Val(node_capacity(cache.side_b.basis));
+            ndrange = num_facets(cache.side_b)
+        )
         return 0
     end
 

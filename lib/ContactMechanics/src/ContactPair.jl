@@ -21,7 +21,9 @@ candidate facets found by the last search and the search parameters.
 `interactions[m, b]` is the `m`-th candidate facet of `side_a` for facet `b`
 of `side_b` (`0` marks an empty slot) and `num_interactions[b]` is the number
 of candidates the search found for facet `b`; when it exceeds
-`max_neighbors` the extra candidates were dropped. `contact_points` holds the
+`max_neighbors` the extra candidates were dropped. `second_facets` holds the
+second closest facet of every secondary quadrature point and is only used with
+`gap_smoothing`. `contact_points` holds the
 projection of every secondary quadrature point, refilled by every
 evaluation (so a cache must not be evaluated concurrently).
 
@@ -46,8 +48,10 @@ struct ContactPairCache{
     boxes_a::BV
     boxes_b::BV
     contact_points::PM
+    second_facets::IM
     search_tolerance::Float64
     projection_tolerance::Float64
+    gap_smoothing::Float64
 end
 
 """
@@ -59,16 +63,26 @@ Keywords
 - `max_neighbors`: candidate primary facets stored per secondary facet.
 - `search_tolerance`: relative growth of facet bounding boxes in the search;
   penetrations deeper than about this fraction of a facet size are missed.
+  With `Inf` the `max_neighbors` nearest facets are stored, as in OptimiSM.
 - `projection_tolerance`: quadrature points whose closest point lies outside
   the primary surface by more than this fraction of a facet size are not in
-  contact (e.g. points beyond the edge of the primary surface).
+  contact (e.g. points beyond the edge of the primary surface). With `Inf`
+  every point is paired with its closest facet, even one that it does not
+  face, as in OptimiSM.
+- `gap_smoothing`: length over which the gap constraint (see
+  [`signed_gaps!`](@ref)) is smoothed across corners between primary facets,
+  as in OptimiSM, or 0 for no smoothing. Only for straight edges in 2D.
 """
 function ContactPairCache(
     side_a::ContactSurface, side_b::ContactSurface;
     max_neighbors::Int = spatial_dimension(side_a) == 2 ? 8 : 32,
     search_tolerance::Real = 0.5,
-    projection_tolerance::Real = 0.25
+    projection_tolerance::Real = 0.25,
+    gap_smoothing::Real = 0.
 )
+    if gap_smoothing > 0 && (spatial_dimension(side_a) != 2 || num_nodes_per_facet(side_a) != 2)
+        throw(ArgumentError("gap_smoothing is only implemented for a primary surface of two node edges in 2D"))
+    end
     side_a, side_b = pad_surfaces([side_a, side_b])
     interactions = zeros(Int, max_neighbors, num_facets(side_b))
     num_interactions = zeros(Int, num_facets(side_b))
@@ -78,8 +92,8 @@ function ContactPairCache(
     contact_points = Matrix{P}(undef, num_quadrature_points(side_b), num_facets(side_b))
     return ContactPairCache(
         side_a, side_b, interactions, num_interactions,
-        boxes_a, boxes_b, contact_points,
-        Float64(search_tolerance), Float64(projection_tolerance)
+        boxes_a, boxes_b, contact_points, zeros(Int, size(contact_points)),
+        Float64(search_tolerance), Float64(projection_tolerance), Float64(gap_smoothing)
     )
 end
 
@@ -113,6 +127,7 @@ function Base.show(io::IO, cache::ContactPairCache)
     println(io, "  Max neighbors        = $(max_neighbors(cache))")
     println(io, "  Search tolerance     = $(cache.search_tolerance)")
     println(io, "  Projection tolerance = $(cache.projection_tolerance)")
+    println(io, "  Gap smoothing        = $(cache.gap_smoothing)")
 end
 
 """

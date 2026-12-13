@@ -116,3 +116,38 @@ end
     test_trust_region_solver(false)
     test_trust_region_solver(true)
 end
+
+# Hessian of varying sparsity, as with contact
+mutable struct _MatrixObjective{M} <: FES.AbstractObjective{Float64, Vector{Float64}, Nothing}
+    H::M
+end
+FES.hessian(o::_MatrixObjective, u, p) = o.H
+
+@testset "CholeskyPreconditioner" begin
+    sparse, sparsevec = Cthonios.SparseArrays.sparse, Cthonios.SparseArrays.sparsevec
+    # large enough for a supernodal factorization
+    m = 60
+    T = sparse(SymTridiagonal(fill(2., m), fill(-1., m - 1)))
+    L = kron(T, sparse(1. * I, m, m)) + kron(sparse(1. * I, m, m), T)
+    A = kron(L, sparse([2. 1.; 1. 2.]))
+    n = size(A, 1)
+    o = _MatrixObjective(A)
+    b, x, y = ones(n), zeros(n), zeros(n)
+    P = CholeskyPreconditioner(o, nothing, nothing)
+    solves(M) = (ldiv!(x, P, b); mul!(y, P, x); y ≈ b && M * x ≈ b)
+    @test solves(A)
+
+    # entries that are not in the first matrix
+    v = sparsevec([1, n ÷ 2, n], [1., -2., 1.], n)
+    o.H = A + v * v'
+    FES.update_preconditioner!(P, o, nothing, nothing)
+    @test solves(o.H)
+
+    # indefinite, shifted by a multiple of the diagonal
+    o.H = A - 1.e-2 * Diagonal(diag(A))
+    @test !isposdef(Symmetric(o.H))
+    FES.update_preconditioner!(P, o, nothing, nothing)
+    @test solves(o.H + 1.e-2 * Diagonal(diag(o.H)))
+    P = CholeskyPreconditioner(o, nothing, nothing)
+    @test solves(o.H + 1.e-2 * Diagonal(diag(o.H)))
+end

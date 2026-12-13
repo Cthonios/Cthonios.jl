@@ -32,7 +32,7 @@ end
 @inline _is_spd(H::SMatrix{2, 2}) = H[1, 1] > 0 && H[1, 1] * H[2, 2] - H[1, 2] * H[2, 1] > 0
 
 # Newton step restricted to the free subspace spanned by the columns of B
-@inline function _reduced_step(H::SMatrix{PD, PD}, r::SVector{PD}, B::SMatrix{PD, PD}) where PD
+@inline function _reduced_step(H::SMatrix{PD, PD}, r::SVector{PD, T}, B::SMatrix{PD, PD, T, PD2}) where {PD, T, PD2}
     BtB = B' * B
     Hr = B' * H * B + (one(BtB) - BtB)
     return B * (Hr \ (B' * r))

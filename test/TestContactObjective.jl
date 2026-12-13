@@ -16,7 +16,11 @@ const _contact_E = 1.
 const _contact_κ = 100.
 const _contact_g0 = 1.e-5
 
-function contact_sim_helper(δ, n_steps)
+function contact_sim_helper(
+    δ, n_steps;
+    shear = t -> 0., press = t -> t, friction = nothing, formulation = PenaltyContact(_contact_κ),
+    contact_pairs = [ContactPair("interface_bottom", "interface_top")]
+)
     mesh_file = Base.source_dir() * "/two_block_tri3_mesh.exo"
     output_file = joinpath(mktempdir(), "two_block_contact.exo")
     times = TimeStepper(0., 1., n_steps)
@@ -31,11 +35,12 @@ function contact_sim_helper(δ, n_steps)
     )
     props = Dict("bottom" => material, "top" => copy(material))
     fixed(x, t) = 0.
-    pushed(x, t) = -δ * t
+    pushed(x, t) = -δ * press(t)
+    sheared(x, t) = shear(t)
     dirichlet_bcs = [
         DirichletBC("displ_x", fixed; sideset_name = "bottom"),
         DirichletBC("displ_y", fixed; sideset_name = "bottom"),
-        DirichletBC("displ_x", fixed; sideset_name = "top"),
+        DirichletBC("displ_x", sheared; sideset_name = "top"),
         DirichletBC("displ_y", pushed; sideset_name = "top")
     ]
     sim = SingleDomainSimulation(
@@ -43,8 +48,9 @@ function contact_sim_helper(δ, n_steps)
         mesh_file, output_file,
         times, physics, props;
         dirichlet_bcs = dirichlet_bcs,
-        contact_pairs = [ContactPair("interface_bottom", "interface_top")],
-        contact_formulation = PenaltyContact(_contact_κ)
+        contact_pairs = contact_pairs,
+        contact_formulation = formulation,
+        contact_friction = friction
     )
     return sim, output_file
 end
@@ -63,9 +69,9 @@ end
 # gradient, Hessian and Hessian vector product of the objective are
 # consistent with each other and with finite differences of the value in a
 # state with the top block pushed into the bottom one
-function test_contact_objective_derivatives()
+function test_contact_objective_derivatives(; friction = nothing)
     Random.seed!(7)
-    sim, _ = contact_sim_helper(0.1, 1)
+    sim, _ = contact_sim_helper(0.1, 1; friction = friction)
     o = Cthonios.get_objective(sim)
     u, p = Cthonios.get_unknowns_and_parameters(sim)
     @test o isa ContactObjective
@@ -80,6 +86,15 @@ function test_contact_objective_derivatives()
     FEC = FiniteElementContainers
     FEC._update_for_assembly!(p, dof, u)
     Cthonios.update_contact_interactions!(o, p)
+    if friction !== nothing
+        # normal forces of this state and slip from a slightly different one
+        U_old = copy(p.field)
+        U_old.data .+= 1.e-3 * randn(length(U.data))
+        CM.update_friction_points!(o.friction_caches, o.contact_caches, p.coords, U_old)
+        CM.update_normal_forces!(o.friction_caches, o.formulation, o.contact_caches, p.coords, p.field)
+        FES.gradient(o, u, p)
+        @test norm(o.friction_force) > 0.
+    end
 
     g = copy(FES.gradient(o, u, p))
     @test o.contact_energy == 0. # value not called yet
@@ -222,9 +237,76 @@ function test_contact_objective_hertz()
     @test FiniteElementContainers.current_time(p.times) ≈ 1.
 end
 
+function contact_solver(o, u, p)
+    timer = TimerOutput()
+    return ImplicitSolver(
+        TrustRegionSolver(o, u, p, timer), CholeskyPreconditioner(o, u, p, timer),
+        NoPredictor(o, u, p); timer = timer
+    )
+end
+
+# press the top block down, then drag it sideways. With a small μ the whole
+# interface slides and the shear force on it is μ times the normal force; with
+# a large one it sticks and the blocks shear as one.
+function test_contact_objective_friction(μ, slides; formulation = PenaltyContact(_contact_κ))
+    δ, drag, s_reg = 0.05, 0.2, 1.e-5
+    sim, _ = contact_sim_helper(
+        δ, 4;
+        press = t -> min(2. * t, 1.), shear = t -> drag * max(2. * t - 1., 0.),
+        friction = CoulombFriction(μ, s_reg), formulation = formulation
+    )
+    o = Cthonios.get_objective(sim)
+    u, p = Cthonios.get_unknowns_and_parameters(sim)
+    solver = contact_solver(o, u, p)
+    top = unique(vec(sim.mesh.sideset_side_nodes["interface_top"]))
+    bottom = unique(vec(sim.mesh.sideset_side_nodes["interface_bottom"]))
+
+    FES.initialize!(o, u, p)
+    for n in 1:4
+        Cthonios.step!(solver, o, u, p; verbose = false)
+        @test norm(FES.gradient(o, u, p)) < 1.e-6
+        # the normal forces that scale friction are those of this step
+        @test CM.update_normal_forces!(
+            o.friction_caches, o.formulation, o.contact_caches, p.coords, p.field;
+            tolerance = 2. * o.friction_tolerance
+        )
+        λ = sum(only(o.friction_caches).normal_forces)
+        @test λ > 0.
+        F_top = vec(sum(o.friction_force[:, top], dims = 2))
+        F_bottom = vec(sum(o.friction_force[:, bottom], dims = 2))
+        @test F_top ≈ -F_bottom atol = 1.e-10
+        @test norm(F_top) <= μ * λ * (1. + 1.e-8)
+        if n > 2
+            # friction holds back the top block, which moves in +x
+            @test F_top[1] > 0.
+            slip = sum(p.field[1, top]) / length(top) - sum(p.field[1, bottom]) / length(bottom)
+            if slides
+                @test F_top[1] ≈ μ * λ rtol = 1.e-2
+                @test slip > 0.1 * drag
+            else
+                @test F_top[1] < 0.9 * μ * λ
+                @test abs(slip) < 0.02 * drag
+            end
+        end
+    end
+end
+
+function test_contact_objective_friction_per_pair()
+    sim, _ = contact_sim_helper(0.1, 1; friction = [CoulombFriction(0.3, 1.e-4)])
+    @test length(Cthonios.get_objective(sim).friction_caches) == 1
+    @test_throws ArgumentError contact_sim_helper(0.1, 1; friction = fill(CoulombFriction(0.3, 1.e-4), 2))
+    sim, _ = contact_sim_helper(0.1, 1)
+    @test !Cthonios.has_friction(Cthonios.get_objective(sim))
+end
+
 @testset "ContactObjective" begin
     test_contact_objective_requires_formulation()
     test_contact_objective_derivatives()
+    test_contact_objective_derivatives(; friction = CoulombFriction(0.3, 1.e-3))
+    test_contact_objective_friction_per_pair()
+    test_contact_objective_friction(0.1, true)
+    test_contact_objective_friction(0.1, true; formulation = BarrierContact(1., 0.1))
+    test_contact_objective_friction(5., false)
     test_contact_objective_two_blocks()
     test_contact_objective_hertz()
 end
