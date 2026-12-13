@@ -33,10 +33,13 @@ export initialize!
 # re-exports from ContactMechanics
 export ContactPair
 export BarrierContact
+export CoulombFriction
 export PenaltyContact
 
 # objectives
 export ConstrainedObjective
+export ConstrainedPredictor
+export ContactConstraint
 export ContactObjective
 export EigenObjective
 export ExplicitDynamicsObjective

@@ -37,4 +37,60 @@ function test_contact_gpu(ArrayType)
     @test Array(gHv.data) ≈ Hv.data
 
     @test CM.contact_stiffness(form, gcaches, gX, gU) ≈ CM.contact_stiffness(form, caches, X, U)
+
+    frictions = [CM.FrictionCache(CM.CoulombFriction(0.3, 1.e-3), c) for c in caches]
+    gfrictions = adapt(ArrayType, frictions)
+    @test gfrictions[1].points isa ArrayType
+    for (f, c, x, u) in ((frictions, caches, X, U), (gfrictions, gcaches, gX, gU))
+        CM.update_friction_points!(f, c, x, u)
+        CM.update_normal_forces!(f, form, c, x, u)
+    end
+    U = H1Field(U + 1.e-2 * randn(size(X)))
+    gU = adapt(ArrayType, U)
+    @test CM.contact_energy(gfrictions, gcaches, gX, gU) ≈ CM.contact_energy(frictions, caches, X, U)
+    R = CM.assemble_contact_vector!(zero_field(), frictions, caches, X, U)
+    gR = CM.assemble_contact_vector!(adapt(ArrayType, zero_field()), gfrictions, gcaches, gX, gU)
+    @test Array(gR.data) ≈ R.data
+    Hv = CM.assemble_contact_matrix_action!(zero_field(), frictions, caches, X, U, V)
+    gHv = CM.assemble_contact_matrix_action!(adapt(ArrayType, zero_field()), gfrictions, gcaches, gX, gU, gV)
+    @test Array(gHv.data) ≈ Hv.data
+    @test CM.contact_stiffness(gfrictions, gcaches, gX, gU) ≈ CM.contact_stiffness(frictions, caches, X, U)
+
+    test_gaps_gpu(ArrayType, caches, gcaches, X, U, V)
+
+    # smoothed gaps and the search for the nearest facets, in 2D
+    X, c, _ = two_surface_problem(:edge2, :edge2, 0.02; n_a = 5, n_b = 4)
+    c = nearest_smoothed_cache(c)
+    U, V = H1Field(2.e-2 * randn(size(X))), H1Field(randn(size(X)))
+    gc, gX, gU = adapt(ArrayType, c), adapt(ArrayType, X), adapt(ArrayType, U)
+    CM.update_interactions!(c, X, U)
+    CM.update_interactions!(gc, gX, gU)
+    @test Array(gc.interactions) == c.interactions
+    test_gaps_gpu(ArrayType, [c], [gc], X, U, V)
+end
+
+# gap constraints and their derivatives agree with those on the host
+function test_gaps_gpu(ArrayType, caches, gcaches, X, U, V)
+    zero_field() = H1Field(zeros(size(X)))
+    gX, gU, gV = adapt(ArrayType, X), adapt(ArrayType, U), adapt(ArrayType, V)
+    for (c, gc) in zip(caches, gcaches)
+        dims = size(c.contact_points)
+        g, gg = zeros(dims), ArrayType(zeros(dims))
+        @test Array(CM.signed_gaps!(gg, gc, gX, gU, 1.)) ≈ CM.signed_gaps!(g, c, X, U, 1.)
+        @test Array(CM.gap_jvp!(gg, gc, gX, gU, gV)) ≈ CM.gap_jvp!(g, c, X, U, V)
+        w = randn(dims)
+        gw = ArrayType(w)
+        F = CM.gap_vjp!(zero_field(), c, X, U, w)
+        gF = CM.gap_vjp!(adapt(ArrayType, zero_field()), gc, gX, gU, gw)
+        @test Array(gF.data) ≈ F.data
+        F = CM.gap_hvp!(zero_field(), c, X, U, w, V)
+        gF = CM.gap_hvp!(adapt(ArrayType, zero_field()), gc, gX, gU, gw, gV)
+        @test Array(gF.data) ≈ F.data
+        for (coo, gcoo) in (
+            (CM.gap_jacobian_coo(c, X, U), CM.gap_jacobian_coo(gc, gX, gU)),
+            (CM.gap_hessian_coo(c, X, U, w), CM.gap_hessian_coo(gc, gX, gU, gw))
+        )
+            @test all(Array(b) ≈ a for (a, b) in zip(coo, gcoo))
+        end
+    end
 end

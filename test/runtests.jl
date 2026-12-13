@@ -59,6 +59,7 @@ end
 @testset "Contact" begin
   include("TestContact.jl")
   include("TestContactObjective.jl")
+  include("TestContactConstraint.jl")
 end
 
 if AMDGPU.functional()

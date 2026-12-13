@@ -1,13 +1,15 @@
 # Interface of a constrained objective, i.e. the augmented Lagrangian
-#   f(u; λ, κ) = W(u) + Σᵢ φ(cᵢ(u), λᵢ, κᵢ)
+#   f(u; λ, κ) = W(u, λ) + Σᵢ φ(cᵢ(u), λᵢ, κᵢ)
 # for inequality constraints c(u) ≥ 0, with value, gradient, hvp and
-# hessian taken at the multipliers and penalties it stores.
+# hessian taken at the multipliers and penalties it stores. W depends on the
+# multipliers with friction. multiplier_jvp is ∂(∇ᵤf)/∂λ times a vector.
 function lagrange_multipliers end
 function penalty_parameters end
 function ncp_scaling end
 function constraint_values end
 function constraint_jvp end
 function constraint_vjp end
+function multiplier_jvp end
 
 """
 $(TYPEDFIELDS)
@@ -48,7 +50,7 @@ KKT residual.
 The objective implements [`lagrange_multipliers`](@ref),
 [`penalty_parameters`](@ref), [`ncp_scaling`](@ref) (``\\kappa_0``),
 [`constraint_values`](@ref), [`constraint_jvp`](@ref) and
-[`constraint_vjp`](@ref) along with the usual objective methods.
+[`multiplier_jvp`](@ref) along with the usual objective methods.
 The warm start of OptimiSM is the predictor of an `ImplicitSolver`.
 $(TYPEDFIELDS)
 """
@@ -61,7 +63,6 @@ struct AugmentedLagrangeSolver{S <: TrustRegionSolver, RV, W}
     c::RV
     dfb_dc::RV
     dfb_dl::RV
-    active::RV
     λ_save::RV
     ncp_error::RV
     w::RV
@@ -83,7 +84,10 @@ function AugmentedLagrangeSolver(
 )
     @timeit timer "AugmentedLagrangeSolver - setup" begin
         settings = AugmentedLagrangeSolverSettings(; kwargs...)
-        subproblem_solver = TrustRegionSolver(objective, u, p, timer; subproblem_settings...)
+        # an inexact minimizer is good enough to continue from, as in OptimiSM
+        subproblem_solver = TrustRegionSolver(
+            objective, u, p, timer; error_at_max_trust_iters = false, subproblem_settings...
+        )
         λ = lagrange_multipliers(objective)
         nx, nc = length(u), length(λ)
         ux() = create_unknowns(objective)
@@ -94,7 +98,7 @@ function AugmentedLagrangeSolver(
     return AugmentedLagrangeSolver(
         subproblem_solver, settings,
         ux(), ux(), ux(),
-        uc(), uc(), uc(), uc(), uc(), uc(), uc(),
+        uc(), uc(), uc(), uc(), uc(), uc(),
         rhs, workspace, timer
     )
 end
@@ -147,10 +151,9 @@ function LinearAlgebra.mul!(out, A::_KKTJacobian, v)
     out_l = view(out, nx + 1:length(out))
 
     copyto!(vx, view(v, 1:nx))
-    # ∂(∇ₓf)/∂λ vl = -Jᵀ(active vl)
-    w .= solver.active .* vl
-    copyto!(rx, constraint_vjp(objective, Uu, w, p))
-    out_x .= hvp(objective, Uu, vx, p) .- rx
+    w .= vl
+    copyto!(rx, multiplier_jvp(objective, Uu, w, p))
+    out_x .= hvp(objective, Uu, vx, p) .+ rx
     out_l .= solver.dfb_dc .* constraint_jvp(objective, Uu, vx, p) .+ solver.dfb_dl .* vl
     return out
 end
@@ -173,8 +176,8 @@ function LinearAlgebra.mul!(out, M::_KKTPreconditioner, v)
 
     view(out, nx + 1:length(out)) .= lR ./ ifelse.(D .> -cap, -cap, D)
     # OptimiSM scales by D itself here (DInvCapped), kept for fidelity
-    w .= solver.active .* lR .* ifelse.(D .> -cap, zero(eltype(D)), D)
-    rx .= view(v, 1:nx) .+ constraint_vjp(objective, Uu, w, p)
+    w .= lR .* ifelse.(D .> -cap, zero(eltype(D)), D)
+    rx .= view(v, 1:nx) .- multiplier_jvp(objective, Uu, w, p)
     ldiv!(solver.vx, M.P, rx)
     copyto!(view(out, 1:nx), solver.vx)
     return out
@@ -185,7 +188,7 @@ function _linear_update!(solver::AugmentedLagrangeSolver, objective, Uu, p, P)
     @timeit solver.timer "AugmentedLagrangeSolver - linear update" begin
         settings = solver.settings
         nx = length(Uu)
-        λ, κ, κ0 = lagrange_multipliers(objective), penalty_parameters(objective), ncp_scaling(objective)
+        λ, κ0 = lagrange_multipliers(objective), ncp_scaling(objective)
         c = solver.c
 
         g = gradient(objective, Uu, p)
@@ -193,7 +196,6 @@ function _linear_update!(solver::AugmentedLagrangeSolver, objective, Uu, p, P)
         copyto!(c, constraint_values(objective, Uu, p))
         @. solver.dfb_dc = _fischer_burmeister_dc(c, λ, κ0)
         @. solver.dfb_dl = _fischer_burmeister_dl(c, λ, κ0)
-        @. solver.active = ifelse(λ >= κ * c, one(eltype(c)), zero(eltype(c)))
         rhs_l = view(solver.rhs, nx + 1:length(solver.rhs))
         @. rhs_l = _fischer_burmeister(c, λ, κ0)
         solver.rhs .*= -1

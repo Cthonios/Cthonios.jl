@@ -64,7 +64,7 @@ end
 @inline _num_y(::GapLinearization{ND, PD, NNa}) where {ND, PD, NNa} = ND * (NNa + 1)
 
 # A vector in y space viewed as [v_q V_a] with V_a the ND x NNa primary nodal block
-@inline _y_q(::GapLinearization{ND}, v::SVector) where ND = SVector{ND}(ntuple(i -> v[i], Val(ND)))
+@inline _y_q(::GapLinearization{ND}, v::SVector) where ND = SVector{ND, eltype(v)}(ntuple(i -> v[i], Val(ND)))
 @inline function _y_a(::GapLinearization{ND, PD, NNa}, v::SVector) where {ND, PD, NNa}
     return SMatrix{ND, NNa}(ntuple(i -> v[ND + i], Val(ND * NNa)))
 end
@@ -81,7 +81,7 @@ end
 @inline function _apply_LT_CT(lin::GapLinearization, w::SVector, c::SVector)
     u = w + lin.J * c
     Ya = lin.r * lin.n * (lin.∇N * c)' - u * lin.N'
-    return vcat(u, SVector(Ya.data))
+    return vcat(u, SVector{length(Ya.data), eltype(Ya.data)}(Ya.data))
 end
 
 """

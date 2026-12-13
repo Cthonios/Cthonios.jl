@@ -35,7 +35,6 @@ $(TYPEDFIELDS)
 mutable struct CholeskyPreconditioner{P, M} <: AbstractPreconditioner
   preconditioner::P
   matrix::M
-  shift::Float64
   timer::TimerOutput
 end
 
@@ -45,10 +44,12 @@ $(TYPEDSIGNATURES)
 function CholeskyPreconditioner(obj::AbstractObjective, u, p, timer = TimerOutput())
   @timeit timer "CholeskyPreconditioner - setup" begin
     H = hessian(obj, u, p) |> Symmetric
-    P = cholesky(H)
+    F = cholesky(H; check = false)
     M = copy(parent(H))
+    P = CholeskyPreconditioner{typeof(F), typeof(M)}(F, M, timer)
+    issuccess(F) || update_preconditioner!(P, obj, u, p)
   end
-  return CholeskyPreconditioner{typeof(P), typeof(M)}(P, M, 0.0, timer)
+  return P
 end
 
 """
@@ -61,43 +62,42 @@ end
 
 """
 $(TYPEDSIGNATURES)
-``y = (H + sI) v``, the operator whose inverse `ldiv!` applies.
+``y = M v``, the operator whose inverse `ldiv!` applies.
 """
 function LinearAlgebra.mul!(y, P::CholeskyPreconditioner, v)
   mul!(y, P.matrix, v)
-  y .+= P.shift .* v
   return nothing
 end
 
+"""
+$(TYPEDSIGNATURES)
+Factor the Hessian ``H``, or ``H + s |\\mathrm{diag}(H)|`` with the first
+``s = 10^{-4}, 10^{-3}, \\dots`` that makes it positive definite, as OptimiSM does.
+"""
 function update_preconditioner!(P::CholeskyPreconditioner, obj, u, p; verbose = false)
   @timeit timer(P) "CholeskyPreconditioner - update_preconditioner!" begin
-    H = hessian(obj, u, p) |> Symmetric
     # hessian may return assembler storage
-    P.matrix = copy(parent(H))
-    attempt = 1
-    while attempt < 10
+    H = copy(hessian(obj, u, p))
+    D = Diagonal(abs.(diag(H)))
+    # the symbolic factorization only holds for one sparsity, contact changes it
+    if !_same_sparsity(H, P.matrix)
+      P.preconditioner = cholesky(Symmetric(H); check = false)
+    end
+    for attempt in 0:9
       if verbose
         @info "Updating preconditioner, attempt = $attempt"
       end
-      try
-        if attempt == 1
-          cholesky!(P.preconditioner, H)
-          P.shift = 0.0
-        else
-          shift = 10.0^(-5 + attempt)
-          cholesky!(P.preconditioner, H; shift=shift)
-          P.shift = shift
-        end
-        return nothing
-      catch e
-        @info e
-        @info "Failed to factor preconditioner. Attempting again"
-        attempt += 1 
-      end
+      P.matrix = attempt == 0 ? H : H + 10.0^(attempt - 5) * D
+      cholesky!(P.preconditioner, Symmetric(P.matrix); check = false)
+      issuccess(P.preconditioner) && return nothing
+      @info "Failed to factor preconditioner. Attempting again"
     end
   end
   return nothing
 end
+
+_same_sparsity(A, B) =
+  size(A) == size(B) && A.colptr == B.colptr && A.rowval == B.rowval
 
 struct JacobiPreconditioner{P} <: AbstractPreconditioner
   inv_diag::P

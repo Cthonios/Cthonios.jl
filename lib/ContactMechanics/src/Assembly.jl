@@ -31,6 +31,24 @@
     return h
 end
 
+# whether the projection ξ of x_q onto a facet is valid (see above), the
+# distance to it and the normal component of that distance
+@inline function _check_projection(basis_a, xa, Xa, xq, Xq, nb, ξ, projection_tolerance)
+    anywhere = isinf(projection_tolerance)
+    x̄, Ja = surface_position_and_tangents(basis_a, xa, ξ)
+    na, _ = normal_and_measure(Ja)
+    d = xq - x̄
+    gn = dot(na, d)
+    on_facet = norm(d - gn * na) <= projection_tolerance * _facet_size(xa)
+    facing = dot(na, nb) < 0
+    # the reference configuration is free of contact, so a point that
+    # starts behind the facet pairs with it through the material
+    X̄, JA = surface_position_and_tangents(basis_a, Xa, ξ)
+    NA, _ = normal_and_measure(JA)
+    in_front = dot(NA, Xq - X̄) >= -projection_tolerance * _facet_size(Xa)
+    return anywhere || (on_facet && facing && in_front), norm(d), gn
+end
+
 # Float valued projection of quadrature point q of secondary facet b onto the
 # closest valid candidate. Returns (active, a, ξ_a, B, gap) where gap is Inf
 # without a valid projection.
@@ -57,20 +75,9 @@ end
         if a > 0
             xa = facet_coordinates(facets_a, X, U, a, Val(ND), Val(NNa))
             ξ, B = closest_point_projection(basis_a, xa, xq)
-            x̄, Ja = surface_position_and_tangents(basis_a, xa, ξ)
-            na, _ = normal_and_measure(Ja)
-            d = xq - x̄
-            dist = norm(d)
-            gn = dot(na, d)
-            on_facet = norm(d - gn * na) <= projection_tolerance * _facet_size(xa)
-            facing = dot(na, nb) < zero(T)
-            # the reference configuration is free of contact, so a point that
-            # starts behind the facet pairs with it through the material
             Xa = facet_coordinates(facets_a, X, _Zeros(), a, Val(ND), Val(NNa))
-            X̄, JA = surface_position_and_tangents(basis_a, Xa, ξ)
-            NA, _ = normal_and_measure(JA)
-            in_front = dot(NA, Xq - X̄) >= -projection_tolerance * _facet_size(Xa)
-            if on_facet && facing && in_front && dist < best_dist
+            valid, dist, gn = _check_projection(basis_a, xa, Xa, xq, Xq, nb, ξ, projection_tolerance)
+            if valid && dist < best_dist
                 best_a = a
                 best_dist = dist
                 best_gn = gn
@@ -138,7 +145,7 @@ end
 
 # add the y-space vector r_y to the global vector R
 @inline function _scatter_y!(R, r_y, basis_a, basis_b, facets_a, facets_b, a, b, Nq)
-    for i in 1:_num_local_dofs(basis_a, basis_b)
+    for i in 1:_num_local_dofs(basis_a, basis_b, a)
         yi, w, k = _local_dof_map(basis_b, facets_a, facets_b, a, b, Nq, i)
         Atomix.@atomic R[k] += w * r_y[yi]
     end
@@ -406,21 +413,22 @@ zeros at `(1, 1)`). Dof `k` of node `n` has index `(n - 1) * ND + k`.
 """
 function contact_stiffness_coo(form::AbstractContactFormulation, cache::ContactPairCache, X, U)
     _check_fields(cache, X, U)
-    backend = KA.get_backend(U)
-    ND = spatial_dimension(cache)
-    L = ND * (num_nodes_per_facet(cache.side_a) + num_nodes_per_facet(cache.side_b))
-    NQ, NF = _ndrange(cache)
-    n = NQ * NF * L * L
-    Is = KA.allocate(backend, Int, n)
-    Js = KA.allocate(backend, Int, n)
-    Vs = KA.allocate(backend, eltype(U), n)
-    NF == 0 && return Is, Js, Vs
+    Is, Js, Vs = _allocate_stiffness_coo(cache, U)
+    num_facets(cache.side_b) == 0 && return Is, Js, Vs
     points = _update_contact_points!(cache, X, U)
-    _stiffness_coo_kernel!(backend)(
+    _stiffness_coo_kernel!(KA.get_backend(U))(
         Is, Js, Vs, form, points, _light_kernel_args(cache)..., X, U;
-        ndrange = (NQ, NF)
+        ndrange = _ndrange(cache)
     )
     return Is, Js, Vs
+end
+
+function _allocate_stiffness_coo(
+    cache::ContactPairCache, U, L = _num_local_dofs(cache.side_a.basis, cache.side_b.basis)
+)
+    backend = KA.get_backend(U)
+    n = prod(_ndrange(cache)) * L * L
+    return KA.allocate(backend, Int, n), KA.allocate(backend, Int, n), KA.allocate(backend, eltype(U), n)
 end
 
 """
@@ -435,11 +443,13 @@ function contact_stiffness(form::AbstractContactFormulation, cache::ContactPairC
 end
 
 function contact_stiffness(form::AbstractContactFormulation, caches::AbstractVector{<:ContactPairCache}, X, U)
+    return _sparse_stiffness([contact_stiffness_coo(form, c, X, U) for c in caches], U)
+end
+
+function _sparse_stiffness(blocks, U)
     n_dofs = length(U)
-    T = eltype(U)
-    Is, Js, Vs = Int[], Int[], T[]
-    for cache in caches
-        I_c, J_c, V_c = contact_stiffness_coo(form, cache, X, U)
+    Is, Js, Vs = Int[], Int[], eltype(U)[]
+    for (I_c, J_c, V_c) in blocks
         append!(Is, Array(I_c))
         append!(Js, Array(J_c))
         append!(Vs, Array(V_c))

@@ -51,6 +51,7 @@ function SingleDomainSimulation(
     neumann_bcs::Vector{<:NeumannBC} = NeumannBC[],
     contact_pairs::Vector{<:ContactPair} = ContactPair[],
     contact_formulation::Union{Nothing, AbstractContactFormulation} = nothing,
+    contact_friction::Union{Nothing, AbstractFrictionModel, AbstractVector{<:AbstractFrictionModel}} = nothing,
     contact_settings::NamedTuple = (;),
     use_inplace_methods::Bool = true
 )
@@ -65,6 +66,7 @@ function SingleDomainSimulation(
         end
         objective = ContactObjective(
             objective, mesh, contact_pairs, contact_formulation;
+            friction = contact_friction,
             contact_settings...
         )
     end

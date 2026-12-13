@@ -1,10 +1,13 @@
 module ContactMechanics
 
 export AbstractContactFormulation
+export AbstractFrictionModel
 export BarrierContact
 export ContactPair
 export ContactPairCache
 export ContactSurface
+export CoulombFriction
+export FrictionCache
 export PenaltyContact
 export assemble_contact_matrix_action!
 export assemble_contact_vector!
@@ -12,7 +15,9 @@ export contact_energy
 export contact_gaps
 export contact_stiffness
 export create_contact_pair_caches
+export update_friction_points!
 export update_interactions!
+export update_normal_forces!
 
 import Atomix
 import KernelAbstractions as KA
@@ -42,5 +47,8 @@ include("Search.jl")
 include("PenaltyContact.jl")
 include("BarrierContact.jl")
 include("Assembly.jl")
+include("GapConstraint.jl")
+include("SmoothedGap.jl")
+include("Friction.jl")
 
 end # module ContactMechanics

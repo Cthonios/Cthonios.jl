@@ -105,6 +105,12 @@ function two_surface_problem(type_a, type_b, δ; dim = 2, n_a = 4, n_b = 3, q_de
     return H1Field(X), cache, area
 end
 
+# the search and the smoothed gap of OptimiSM
+nearest_smoothed_cache(c; kwargs...) = CM.ContactPairCache(
+    c.side_a, c.side_b; search_tolerance = Inf, projection_tolerance = Inf,
+    gap_smoothing = 0.3, max_neighbors = 3, kwargs...
+)
+
 function fd_gradient(f, U; h = 1.e-6)
     g = zeros(length(U))
     for i in eachindex(U)
@@ -242,6 +248,114 @@ function test_gap_linearization()
     X6 = SMatrix{3, 6}(0., 0., 0., 1., 0., 0.1, 0., 1., 0., 0.5, 0., 0.1, 0.5, 0.5, 0.15, 0., 0.5, 0.05)
     test_gap_linearization(Tri{Lagrange, 2}(), X6, ([0.25, 0.3],), SVector(0., 0., 0.))
     test_gap_linearization(Tri{Lagrange, 2}(), X6, ([0.5, 0.5],), SVector(0.1, 0.1, 0.))
+end
+
+# signed normal gap used as a constraint: derivatives against finite
+# differences on both sides of the surface, exactly on it and past its edge
+function test_signed_gap_linearization(el, X::SMatrix{ND, NN}, ξ_targets) where {ND, NN}
+    basis = CM.SurfaceBasis(el)
+    M = ND * (NN + 1)
+    function linearization(y)
+        xq, xa = SVector{ND}(y[1:ND]), SMatrix{ND, NN}(y[ND + 1:end])
+        ξ, _ = CM.closest_point_projection(basis, xa, xq)
+        return CM.SignedGapLinearization(basis, xa, xq, CM.extended_projection(basis, xa, xq, ξ))
+    end
+    for ξt in ξ_targets, g in (-0.05, 0., 0.05)
+        x_on, J = CM.surface_position_and_tangents(basis, X, SVector{length(ξt)}(ξt))
+        n, _ = CM.normal_and_measure(J)
+        y = SVector{M}(vcat(x_on + g * n, vec(X)))
+        lin = linearization(y)
+        @test lin.g ≈ g atol = 1.e-12
+        @test CM.gap_gradient(lin) ≈ fd_gradient(z -> linearization(z).g, Vector(y)) rtol = 1.e-6
+        H = hcat([CM.gap_hessian_action(lin, setindex(zero(y), 1., j)) for j in 1:M]...)
+        @test H ≈ H' atol = 1.e-10
+        @test H ≈ fd_jacobian(z -> Vector(CM.gap_gradient(linearization(SVector{M}(z)))), Vector(y)) rtol = 1.e-5 atol = 1.e-7
+    end
+end
+
+function test_signed_gap_linearization()
+    test_signed_gap_linearization(
+        Edge{Lagrange, 1}(), SMatrix{2, 2}(0., 0., 1., 0.2), ([0.3], [1.2])
+    )
+    test_signed_gap_linearization(
+        Edge{Lagrange, 2}(), SMatrix{2, 3}(0., 0., 1., 0.1, 0.5, 0.15), ([0.3], [1.1])
+    )
+    test_signed_gap_linearization(
+        Quad{Lagrange, 1}(), SMatrix{3, 4}(0., 0., 0., 1., 0., 0.1, 1.1, 1., 0.3, 0., 0.9, 0.),
+        ([0.2, -0.3], [1.1, 0.2])
+    )
+    X6 = SMatrix{3, 6}(0., 0., 0., 1., 0., 0.1, 0., 1., 0., 0.5, 0., 0.1, 0.5, 0.5, 0.15, 0., 0.5, 0.05)
+    test_signed_gap_linearization(Tri{Lagrange, 2}(), X6, ([0.25, 0.3],))
+end
+
+# OptimiSM's smooth_distance for two edges, with the derivatives by ForwardDiff
+function smooth_distance(y, τ)
+    xq, e = y[1:2], (reshape(y[3:6], 2, 2), reshape(y[7:10], 2, 2))
+    cross(a, b) = a[1] * b[2] - a[2] * b[1]
+    n = map(x -> (t = x[:, 2] - x[:, 1]; [t[2], -t[1]] / sqrt(t' * t)), e)
+    area(a, b, c) = cross(b - a, c - a) / 2
+    s = area(e[1][:, 1], e[1][:, 2], e[2][:, 1]) + area(e[2][:, 1], e[2][:, 2], e[1][:, 1]) > 0 ? -1. : 1.
+    a, b = s * dot(n[1], xq - e[1][:, 1]), s * dot(n[2], xq - e[2][:, 1])
+    ε = abs(cross(n[1], n[2])) * τ
+    return s * (abs(a - b) < ε ? (a * b - (a + b - ε)^2 / 4) / ε : min(a, b))
+end
+
+function test_smoothed_gap_linearization()
+    basis = CM.SurfaceBasis(Edge{Lagrange, 1}())
+    τ = 0.3
+    n_blended = 0
+    for tip in (0.2, -0.2), x in (0.2, 0.9, 1., 1.05, 1.7), dy in (-0.03, 0.04)
+        edges = [1., tip, 0., 0., 2., 0.1, 1., tip]
+        y = SVector{10}(vcat([x, tip + dy], edges))
+        x0, x1 = SMatrix{2, 2}(y[3:6]), SMatrix{2, 2}(y[7:10])
+        xq = SVector{2}(y[1:2])
+        ξ0, ξ1 = (CM.extended_projection(basis, xa, xq, SVector(0.5)) for xa in (x0, x1))
+        lin = CM.SmoothedGapLinearization(basis, x0, x1, xq, ξ0, ξ1, τ)
+        n_blended += lin.dg[3] != 0.
+        f(z) = smooth_distance(z, τ)
+        H = hcat([CM.gap_hessian_action(lin, setindex(zero(y), 1., j)) for j in 1:10]...)
+        @test lin.g ≈ f(Vector(y)) atol = 1.e-14
+        @test CM.gap_gradient(lin) ≈ ForwardDiff.gradient(f, Vector(y)) rtol = 1.e-10
+        @test H ≈ ForwardDiff.hessian(f, Vector(y)) rtol = 1.e-9
+    end
+    @test 0 < n_blended < 20
+end
+
+# assembled derivatives of the smoothed gaps against finite differences
+function test_smoothed_gap_assembly()
+    Random.seed!(2)
+    X, c, _ = two_surface_problem(:edge2, :edge2, 0.02; n_a = 5, n_b = 4)
+    c = nearest_smoothed_cache(c)
+    U = H1Field(5.e-2 * randn(size(X)))
+    CM.update_interactions!(c, X, U)
+    gaps(u) = vec(copy(CM.signed_gaps!(zeros(size(c.contact_points)), c, X, u, 1.)))
+    g = gaps(U)
+    @test g != vec(CM.signed_gaps!(
+        zeros(size(c.contact_points)), (d = nearest_smoothed_cache(c; gap_smoothing = 0.); CM.update_interactions!(d, X, U); d),
+        X, U, 1.
+    ))
+    w, V = randn(size(c.contact_points)), H1Field(randn(size(X)))
+    function force(u)
+        gaps(u)
+        return vec(CM.gap_vjp!(H1Field(zeros(size(X))), c, X, u, w))
+    end
+    h = 1.e-6
+    dir(s) = H1Field(U + s * V)
+    @test force(U) ≈ fd_gradient(u -> dot(vec(w), gaps(u)), U) rtol = 1.e-6
+    gaps(U)
+    @test vec(CM.gap_jvp!(zeros(size(w)), c, X, U, V)) ≈ (gaps(dir(h)) - gaps(dir(-h))) / 2h rtol = 1.e-6
+    gaps(U)
+    @test vec(CM.gap_hvp!(H1Field(zeros(size(X))), c, X, U, w, V)) ≈ (force(dir(h)) - force(dir(-h))) / 2h rtol = 1.e-5
+
+    # nearest facets by node distance, in order
+    x = X + U
+    dist(a, b) = minimum(norm(x[:, i] - x[:, j]) for i in c.side_a.facets[:, a], j in c.side_b.facets[:, b])
+    for b in axes(c.side_b.facets, 2)
+        @test c.interactions[:, b] == sortperm([dist(a, b) for a in axes(c.side_a.facets, 2)])[1:3]
+    end
+
+    X, c, _ = two_surface_problem(:edge3, :edge2, 0.02)
+    @test_throws ArgumentError nearest_smoothed_cache(c)
 end
 
 # the BVH search finds a superset of the facets whose grown bounding boxes
@@ -435,6 +549,98 @@ function test_self_contact_two_pass()
     @test Matrix(K) ≈ fd_jacobian(residual, U) rtol = 1.e-6
 end
 
+function test_friction_potential()
+    μ, s = 0.3, 1.e-2
+    model = CM.CoulombFriction(μ, s)
+    @test_throws ArgumentError CM.CoulombFriction(-0.1, 1.e-3)
+    @test_throws ArgumentError CM.CoulombFriction(0.3, 0.)
+    ψ(r) = CM.friction_potential(model, r)
+    @test ψ(0.) == 0.
+    @test ψ(s) ≈ μ * s / 2
+    @test ψ(3s) ≈ μ * 2.5 * s
+    @test CM.friction_potential_derivatives(model, 0.) == (μ / s, 0.)
+    for r in (0.2s, 0.9s, 1.1s, 5s)
+        α, β = CM.friction_potential_derivatives(model, r)
+        @test α * r ≈ ForwardDiff.derivative(ψ, r)
+        @test α * r <= μ * (1. + eps())
+        @test β * r ≈ ForwardDiff.derivative(x -> CM.friction_potential_derivatives(model, x)[1], r) atol = 1.e-12
+    end
+end
+
+# friction cache with slip measured from and normal forces taken at X + U
+function friction_cache(model, form, cache, X, U)
+    friction = CM.FrictionCache(model, cache)
+    CM.update_interactions!(cache, X, U)
+    CM.update_friction_points!(friction, cache, X, U)
+    @test !CM.update_normal_forces!(friction, form, cache, X, U)
+    @test CM.update_normal_forces!(friction, form, cache, X, U)
+    return friction
+end
+
+# rigid motions of the secondary body from a flat penetration
+function test_friction_rigid_motion(type_a, type_b, dim)
+    δ, κ, μ, s_reg = 1.e-2, 1.e3, 0.3, 1.e-4
+    form = CM.PenaltyContact(κ)
+    X, cache, area = two_surface_problem(type_a, type_b, δ; dim = dim)
+    U = H1Field(zeros(size(X)))
+    friction = friction_cache(CM.CoulombFriction(μ, s_reg), form, cache, X, U)
+    nodes_b = unique(cache.side_b.facets)
+    nodes_a = setdiff(axes(X, 2), nodes_b)
+    N = κ * δ * area
+    @test sum(friction.normal_forces) ≈ N rtol = 1.e-10
+    residual(U) = CM.assemble_contact_vector!(H1Field(zeros(size(X))), friction, cache, X, U)
+
+    # nothing without motion, or for motion along the normal
+    @test CM.contact_energy(friction, cache, X, U) ≈ 0. atol = 1.e-14
+    @test norm(residual(U)) < 1.e-10
+    U[dim, nodes_b] .= 0.02
+    @test CM.contact_energy(friction, cache, X, U) ≈ 0. atol = 1.e-14
+
+    # sticking and slipping, with opposite forces on the two bodies
+    slip_direction = dim == 2 ? [1.] : [0.6, -0.8]
+    for d in (0.5 * s_reg, 0.1)
+        U = H1Field(zeros(size(X)))
+        U[1:dim - 1, nodes_b] .= d * slip_direction
+        ψ, f = d < s_reg ? (d^2 / (2 * s_reg), d / s_reg) : (d - s_reg / 2, 1.)
+        @test CM.contact_energy(friction, cache, X, U) ≈ μ * N * ψ rtol = 1.e-8
+        R = residual(U)
+        R_b = vec(sum(R[:, nodes_b], dims = 2))
+        @test R_b[1:dim - 1] ≈ μ * N * f * slip_direction rtol = 1.e-8
+        @test vec(sum(R[:, nodes_a], dims = 2)) ≈ -R_b rtol = 1.e-8
+    end
+
+    # moving and rotating both bodies together is not slip
+    Q = Matrix(1. * I, dim, dim)
+    Q[[1, dim], [1, dim]] = [cos(0.4) -sin(0.4); sin(0.4) cos(0.4)]
+    U = H1Field(Q * Matrix(X) .+ 0.3 .- Matrix(X))
+    @test CM.contact_energy(friction, cache, X, U) ≈ 0. atol = 1.e-14
+end
+
+# consistent derivatives for a noisy slip that sticks or slides
+function test_friction_derivatives(type_a, type_b, dim, s_reg)
+    Random.seed!(11)
+    form = CM.PenaltyContact(1.e2)
+    X, cache, _ = two_surface_problem(type_a, type_b, 0.02; dim = dim, n_a = 3, n_b = 2)
+    U = H1Field(2.e-3 * randn(size(X)))
+    friction = friction_cache(CM.CoulombFriction(0.4, s_reg), form, cache, X, U)
+    # no slip at the start of the step even though the two normals differ
+    @test CM.contact_energy(friction, cache, X, U) ≈ 0. atol = 1.e-14
+
+    U = H1Field(U + 5.e-3 * randn(size(X)))
+    U[1:dim - 1, unique(cache.side_b.facets)] .+= 0.03
+    energy(u) = CM.contact_energy(friction, cache, X, u)
+    residual(u) = vec(CM.assemble_contact_vector!(H1Field(zeros(size(X))), friction, cache, X, u))
+    R = residual(U)
+    @test norm(R) > 0.
+    @test R ≈ fd_gradient(energy, U) rtol = 1.e-6
+    K = CM.contact_stiffness(friction, cache, X, U)
+    @test Matrix(K) ≈ Matrix(K)' rtol = 1.e-10
+    @test Matrix(K) ≈ fd_jacobian(residual, U) rtol = 1.e-5
+    V = H1Field(randn(size(X)))
+    Hv = CM.assemble_contact_matrix_action!(H1Field(zeros(size(X))), friction, cache, X, U, V)
+    @test vec(Hv) ≈ K * vec(V) rtol = 1.e-10
+end
+
 # facet normals of mesh sidesets point out of the (convex) domain
 function test_mesh_surface_normals(mesh_file)
     mesh = UnstructuredMesh(mesh_file)
@@ -567,6 +773,9 @@ end
 
 @testset "Gap linearization" begin
     test_gap_linearization()
+    test_signed_gap_linearization()
+    test_smoothed_gap_linearization()
+    test_smoothed_gap_assembly()
 end
 
 @testset "Contact search" begin
@@ -599,6 +808,22 @@ end
     test_derivatives(:edge2, :edge2, 2; form = form)
     test_derivatives(:edge3, :edge2, 2; form = form)
     test_derivatives(:quad4, :tri3, 3; form = form)
+end
+
+@testset "Friction" begin
+    test_friction_potential()
+    for (a, b) in ((:edge2, :edge2), (:edge2, :edge3), (:edge3, :edge2))
+        test_friction_rigid_motion(a, b, 2)
+    end
+    for (a, b) in ((:quad4, :tri3), (:tri6, :quad9))
+        test_friction_rigid_motion(a, b, 3)
+    end
+    for s_reg in (1., 1.e-3)
+        test_friction_derivatives(:edge2, :edge2, 2, s_reg)
+        test_friction_derivatives(:edge2, :edge3, 2, s_reg)
+        test_friction_derivatives(:quad4, :tri3, 3, s_reg)
+        test_friction_derivatives(:tri6, :quad4, 3, s_reg)
+    end
 end
 
 @testset "Self contact" begin

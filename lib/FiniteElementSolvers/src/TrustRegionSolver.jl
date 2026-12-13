@@ -8,6 +8,7 @@ Base.@kwdef mutable struct TrustRegionSolverSettings #<: NonlinearSolverSettings
     η_2::Float64                                  = 0.1
     η_3::Float64                                  = 0.5
     max_trust_iters::Int64                        = 100
+    error_at_max_trust_iters::Bool                = true
     tol::Float64                                  = 1.e-8
     max_cg_iters::Int64                           = 50
     max_cumulative_cg_iters::Int64                = 1000
@@ -241,7 +242,8 @@ end
 """
 $(TYPEDSIGNATURES)
 Minimize `objective` from `Uu` in place. Returns `true` when converged and
-`false` when the trust region became too small. The preconditioner is updated
+`false` when the trust region became too small or, without
+`error_at_max_trust_iters`, the iterations ran out. The preconditioner is updated
 at `Uu` first unless `update_preconditioner = false`.
 """
 function solve!(solver::TrustRegionSolver, objective, Uu, p, P; update_preconditioner::Bool = true)
@@ -393,5 +395,9 @@ function solve!(solver::TrustRegionSolver, objective, Uu, p, P; update_precondit
         end
     end
 
-    @assert false "reached maximum tr iterations"
+    if solver.settings.error_at_max_trust_iters
+        error("Trust region solver failed to converge in $(solver.settings.max_trust_iters) iterations")
+    end
+    @info "Reached the maximum number of trust region iterations"
+    return false
 end
