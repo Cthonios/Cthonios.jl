@@ -33,13 +33,9 @@ struct ContactConstraint{
     C <: AbstractVector{<:ContactPairCache},
     FR <: AbstractVector{<:FrictionCache}
 } <: AbstractConstraint
-    "one `ContactPairCache` per contact pair"
     contact_caches::C
-    "one `FrictionCache` per contact pair, or empty without friction"
     friction_caches::FR
-    "constraint value where a point has no projection"
     inactive_gap::Float64
-    "measure slip from the undeformed configuration instead of the last load step"
     total_slip::Bool
 end
 

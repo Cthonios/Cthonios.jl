@@ -59,11 +59,8 @@ normal `normal`, one constraint per node:
 $(TYPEDFIELDS)
 """
 struct RigidPlaneConstraint{ND, RT, IV <: AbstractVector{<:Integer}, RV <: AbstractVector{RT}} <: AbstractConstraint
-    "field dofs of the constrained nodes, one index vector per direction"
     dofs::NTuple{ND, IV}
-    "unit normal of the plane"
     normal::SVector{ND, RT}
-    "signed distance of each node from the plane in the reference configuration"
     reference_distance::RV
 end
 
@@ -148,28 +145,17 @@ mutable struct ConstrainedObjective{
     O <: QuasiStaticObjective{RT, RV, A, NF},
     C <: AbstractConstraint
 } <: AbstractSolidMechanicsObjective{RT, RV, A}
-    "the assembler of the wrapped objective"
     assembler::A
-    "the wrapped objective"
     objective::O
     constraint::C
-    "Lagrange multipliers λ"
     multipliers::RV
-    "penalty parameters κ"
     penalty::RV
-    "initial penalty κ₀, which scales the NCP function"
     ncp_scaling::RV
-    "constraint values at the last evaluation"
     constraint_values::RV
-    "scratch on the constraints"
     constraint_scratch::RV
-    "scratch on the unknowns"
     unknown_scratch::RV
-    "gradient of the constraint and multiplier terms at the last call to `gradient`, also used as scratch"
     constraint_force::H1Field{RT, RV, NF}
-    "scratch field for directions"
     direction::H1Field{RT, RV, NF}
-    "constraint and multiplier part of the value at the last call to `value`"
     constraint_energy::RT
     timer::TimerOutput
 end
@@ -370,7 +356,6 @@ of the last load step. A `TangentPredictor` leaves the constraints out of
 Neumann boundary conditions are not included.
 """
 struct ConstrainedPredictor{D, S, F, V} <: FES.AbstractPredictor
-    "dof manager without elimination, for increments of the Dirichlet dofs"
     dof::D
     linear_solver::S
     increment::F
