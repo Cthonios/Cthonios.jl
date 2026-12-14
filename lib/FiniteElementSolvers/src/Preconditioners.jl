@@ -1,5 +1,14 @@
 abstract type AbstractPreconditioner end
-function update_preconditioner! end
+
+"""
+$(TYPEDSIGNATURES)
+Update `P` at `u`. Preconditioners made from the Hessian ``H`` have a method
+`update_preconditioner!(P, H)` for when it is already assembled.
+"""
+function update_preconditioner!(P::AbstractPreconditioner, objective, u, p; verbose = false)
+  H = @timeit timer(P) "Preconditioner - hessian" hessian(objective, u, p)
+  return update_preconditioner!(P, H; verbose = verbose)
+end
 
 # fall back methods
 LinearAlgebra.ldiv!(y, P::AbstractPreconditioner, x) = ldiv!(y, P.preconditioner, x)
@@ -74,10 +83,10 @@ $(TYPEDSIGNATURES)
 Factor the Hessian ``H``, or ``H + s |\\mathrm{diag}(H)|`` with the first
 ``s = 10^{-4}, 10^{-3}, \\dots`` that makes it positive definite, as OptimiSM does.
 """
-function update_preconditioner!(P::CholeskyPreconditioner, obj, u, p; verbose = false)
+function update_preconditioner!(P::CholeskyPreconditioner, H::AbstractMatrix; verbose = false)
   @timeit timer(P) "CholeskyPreconditioner - update_preconditioner!" begin
-    # hessian may return assembler storage
-    H = copy(hessian(obj, u, p))
+    # H may be assembler storage
+    H = copy(H)
     D = Diagonal(abs.(diag(H)))
     # the symbolic factorization only holds for one sparsity, contact changes it
     if !_same_sparsity(H, P.matrix)
@@ -140,9 +149,9 @@ function LLDLPreconditioner(objective, u, p, timer = TimerOutput())
   return LLDLPreconditioner(P, timer)
 end
 
-function update_preconditioner!(P::LLDLPreconditioner, objective, u, p; verbose = false)
+function update_preconditioner!(P::LLDLPreconditioner, H::AbstractMatrix; verbose = false)
   @timeit timer(P) "LLDLPreconditioner - update_preconditioner!" begin
-    H = hessian_symmetric(objective, u, p)
+    H = Symmetric(H)
     attempt = 1
     while attempt < 10
       if verbose
@@ -199,9 +208,8 @@ end
 
 LinearAlgebra.mul!(y, P::LUPreconditioner, v) = mul!(y, P.matrix, v)
 
-function update_preconditioner!(P::LUPreconditioner, objective, u, p; verbose = false)
+function update_preconditioner!(P::LUPreconditioner, H::AbstractMatrix; verbose = false)
   @timeit timer(P) "LUPreconditioner - update_preconditioner!" begin
-    H = hessian(objective, u, p)
     P.matrix = copy(H)
     lu!(P.preconditioner, H)
   end
@@ -229,3 +237,5 @@ end
 function update_preconditioner!(P::NoPreconditioner, obj, u, p; verbose=false)
   return nothing
 end
+
+update_preconditioner!(P::NoPreconditioner, H::AbstractMatrix; verbose = false) = nothing

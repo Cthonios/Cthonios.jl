@@ -277,6 +277,12 @@ _kernel_args(cache::ContactPairCache) = (
 
 _ndrange(cache::ContactPairCache) = (num_quadrature_points(cache.side_b), num_facets(cache.side_b))
 
+# contact surfaces have too few points for the default size on CPUs, which would
+# leave most threads idle
+_workgroupsize(cache::ContactPairCache) = _workgroupsize(KA.get_backend(cache.contact_points))
+_workgroupsize(::KA.CPU) = 16
+_workgroupsize(::KA.Backend) = nothing
+
 _light_kernel_args(cache::ContactPairCache) = (
     cache.side_a.basis, cache.side_b.basis, cache.side_b.quadrature_points,
     cache.side_a.facets, cache.side_b.facets
@@ -301,7 +307,7 @@ function _update_contact_points!(cache::ContactPairCache, X, U)
     end
     _contact_point_kernel!(backend)(
         points, _kernel_args(cache)..., X, U, cache.projection_tolerance;
-        ndrange = _ndrange(cache)
+        ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     in_cache && _set_current!(state, CLOSEST_POINT, X, U)
     return points
@@ -330,7 +336,7 @@ function contact_gaps(cache::GaussPointPairCache, X, U)
     gaps = KA.allocate(backend, eltype(U), _ndrange(cache))
     num_facets(cache.side_b) == 0 && return gaps
     points = _update_contact_points!(cache, X, U)
-    _gap_kernel!(backend)(gaps, points; ndrange = _ndrange(cache))
+    _gap_kernel!(backend)(gaps, points; ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache))
     return gaps
 end
 
@@ -346,7 +352,7 @@ function contact_energy(form::AbstractContactFormulation, cache::ContactPairCach
     backend = KA.get_backend(U)
     E = KA.zeros(backend, eltype(U), _ndrange(cache)...)
     points = _update_contact_points!(cache, X, U)
-    _energy_kernel!(backend)(E, form, points; ndrange = _ndrange(cache))
+    _energy_kernel!(backend)(E, form, points; ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache))
     return sum(E)
 end
 
@@ -371,7 +377,7 @@ function assemble_contact_vector!(R, form::AbstractContactFormulation, cache::Co
     points = _update_contact_points!(cache, X, U)
     _residual_kernel!(backend)(
         R.data, form, points, _light_kernel_args(cache)..., X, U;
-        ndrange = _ndrange(cache)
+        ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return R
 end
@@ -399,7 +405,7 @@ function assemble_contact_matrix_action!(
     points = _update_contact_points!(cache, X, U)
     _matrix_action_kernel!(backend)(
         Hv.data, form, points, _light_kernel_args(cache)..., X, U, V.data;
-        ndrange = _ndrange(cache)
+        ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return Hv
 end
@@ -426,7 +432,7 @@ function contact_stiffness_coo(form::AbstractContactFormulation, cache::ContactP
     points = _update_contact_points!(cache, X, U)
     _stiffness_coo_kernel!(KA.get_backend(U))(
         Is, Js, Vs, form, points, _light_kernel_args(cache)..., X, U;
-        ndrange = _ndrange(cache)
+        ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return Is, Js, Vs
 end

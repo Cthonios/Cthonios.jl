@@ -78,6 +78,10 @@ function test_contact_gpu(ArrayType)
     test_gaps_gpu(ArrayType, [c], [adapt(ArrayType, c)], X, U, V)
     @test any(>(0), c.smoothing_facets[2:2:end, :])
 
+    # points that blend different numbers of facets go through different kernels
+    num_used = sum(>(0), reshape(c.smoothing_facets, size(c.smoothing_facets, 1) ÷ size(c.contact_points, 1), :), dims = 1)
+    @test length(unique(num_used)) > 1
+
     test_mortar_gpu(ArrayType, :edge2, 2; gap_smoothing = 0.05)
     test_mortar_gpu(ArrayType, :quad4, 3)
 end

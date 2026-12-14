@@ -364,7 +364,7 @@ function update_friction_points!(friction::FrictionCache, cache::ContactPairCach
     points = _update_gap_points!(cache, X, U)
     _friction_point_kernel!(KA.get_backend(U))(
         friction.points, points, _light_kernel_args(cache)..., X, U;
-        ndrange = _ndrange(cache)
+        ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return nothing
 end
@@ -420,7 +420,7 @@ end
 
 function _normal_forces!(λ, form, cache::GaussPointPairCache, X, U)
     points = _update_contact_points!(cache, X, U)
-    _normal_force_kernel!(KA.get_backend(U))(λ, form, points; ndrange = _ndrange(cache))
+    _normal_force_kernel!(KA.get_backend(U))(λ, form, points; ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache))
     return λ
 end
 
@@ -430,7 +430,7 @@ function contact_energy(friction::FrictionCache, cache::ContactPairCache, X, U)
     backend = KA.get_backend(U)
     E = KA.zeros(backend, eltype(U), _ndrange(cache)...)
     _friction_energy_kernel!(backend)(
-        E, _friction_kernel_args(friction, cache)..., X, U; ndrange = _ndrange(cache)
+        E, _friction_kernel_args(friction, cache)..., X, U; ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return sum(E)
 end
@@ -448,7 +448,7 @@ function assemble_contact_vector!(R, friction::FrictionCache, cache::ContactPair
     size(R) == size(U) || throw(DimensionMismatch("R and U have different sizes"))
     num_facets(cache.side_b) == 0 && return R
     _friction_residual_kernel!(KA.get_backend(U))(
-        R.data, _friction_kernel_args(friction, cache)..., X, U; ndrange = _ndrange(cache)
+        R.data, _friction_kernel_args(friction, cache)..., X, U; ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return R
 end
@@ -466,7 +466,7 @@ function assemble_contact_matrix_action!(Hv, friction::FrictionCache, cache::Con
     size(Hv) == size(U) || throw(DimensionMismatch("Hv and U have different sizes"))
     num_facets(cache.side_b) == 0 && return Hv
     _friction_matrix_action_kernel!(KA.get_backend(U))(
-        Hv.data, _friction_kernel_args(friction, cache)..., X, U, V.data; ndrange = _ndrange(cache)
+        Hv.data, _friction_kernel_args(friction, cache)..., X, U, V.data; ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return Hv
 end
@@ -485,7 +485,7 @@ function contact_stiffness_coo(friction::FrictionCache, cache::ContactPairCache,
     Is, Js, Vs = _allocate_stiffness_coo(cache, U)
     num_facets(cache.side_b) == 0 && return Is, Js, Vs
     _friction_stiffness_coo_kernel!(KA.get_backend(U))(
-        Is, Js, Vs, _friction_kernel_args(friction, cache)..., X, U; ndrange = _ndrange(cache)
+        Is, Js, Vs, _friction_kernel_args(friction, cache)..., X, U; ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return Is, Js, Vs
 end

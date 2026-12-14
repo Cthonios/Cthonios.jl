@@ -225,6 +225,31 @@ end
     end
 end
 
+# entries of w ∇²g for one quadrature point, after `offset`. The columns of all
+# secondary nodes are multiples of those of x_q, which are evaluated once
+@inline function _gap_hessian_coo!(
+    Is, Js, Vs, offset, w, lin, basis_a, basis_b::SurfaceBasis{PD}, facets_a, facets_b, a, b, Nq
+) where PD
+    ND = PD + 1
+    NB = ND * num_surface_nodes(basis_b)
+    L = _num_local_dofs(basis_a, basis_b, a)
+    e = zero(gap_gradient(lin))
+    for y in 1:L - NB + ND
+        H_y = gap_hessian_action(lin, setindex(e, one(eltype(e)), y))
+        first_j, num_j = y <= ND ? (y, num_surface_nodes(basis_b)) : (NB + y - ND, 1)
+        for m in 1:num_j
+            j = first_j + (m - 1) * ND
+            _, wj, kj = _local_dof_map(basis_b, facets_a, facets_b, a, b, Nq, j)
+            for i in 1:L
+                yi, wi, ki = _local_dof_map(basis_b, facets_a, facets_b, a, b, Nq, i)
+                Is[offset + (j - 1) * L + i] = ki
+                Js[offset + (j - 1) * L + i] = kj
+                Vs[offset + (j - 1) * L + i] = w * wi * wj * H_y[yi]
+            end
+        end
+    end
+end
+
 @kernel function _gap_hessian_coo_kernel!(
     Is, Js, Vs, w, points, basis_a, basis_b, qpoints_b, facets_a, facets_b, second, X, U
 )
@@ -234,16 +259,7 @@ end
     p = points[q, b]
     if p.active && w[q, b] != 0
         a, lin, Nq = _signed_gap_linearization(basis_a, basis_b, qpoints_b, facets_a, facets_b, second, p, q, b, X, U)
-        for j in 1:L
-            yj, wj, kj = _local_dof_map(basis_b, facets_a, facets_b, a, b, Nq, j)
-            H_j = gap_hessian_action(lin, setindex(zero(gap_gradient(lin)), one(p.gap), yj))
-            for i in 1:L
-                yi, wi, ki = _local_dof_map(basis_b, facets_a, facets_b, a, b, Nq, i)
-                Is[offset + (j - 1) * L + i] = ki
-                Js[offset + (j - 1) * L + i] = kj
-                Vs[offset + (j - 1) * L + i] = w[q, b] * wi * wj * H_j[yi]
-            end
-        end
+        _gap_hessian_coo!(Is, Js, Vs, offset, w[q, b], lin, basis_a, basis_b, facets_a, facets_b, a, b, Nq)
     else
         for i in 1:L * L
             Is[offset + i] = 1
@@ -300,7 +316,7 @@ function _update_gap_points!(cache::ContactPairCache, X, U)
     _invalidate!(cache.projection_state)
     _gap_point_kernel!(KA.get_backend(U))(
         cache.contact_points, _kernel_args(cache)...,
-        X, U, cache.projection_tolerance; ndrange = _ndrange(cache)
+        X, U, cache.projection_tolerance; ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return cache.contact_points
 end
@@ -313,7 +329,7 @@ function _update_signed_gap_points!(cache::ContactPairCache, X, U)
     if cache.gap_smoothing > 0
         _smoothed_gap_kernel!(KA.get_backend(U))(
             points, _second_facets(cache), _light_kernel_args(cache)..., cache.interactions,
-            X, U, cache.projection_tolerance; ndrange = _ndrange(cache)
+            X, U, cache.projection_tolerance; ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
         )
     end
     _set_current!(cache.projection_state, SIGNED_GAP, X, U)
@@ -361,7 +377,7 @@ gap_jvp!(Jv, cache::GaussPointPairCache, X, U, V) = _point_gap_jvp!(Jv, cache, X
 function _point_gap_jvp!(Jv, cache::ContactPairCache, X, U, V)
     num_facets(cache.side_b) == 0 && return Jv
     _gap_jvp_kernel!(KA.get_backend(U))(
-        Jv, cache.contact_points, _light_kernel_args(cache)..., _second_facets(cache), X, U, V.data; ndrange = _ndrange(cache)
+        Jv, cache.contact_points, _light_kernel_args(cache)..., _second_facets(cache), X, U, V.data; ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return Jv
 end
@@ -375,7 +391,7 @@ gap_vjp!(F, cache::GaussPointPairCache, X, U, w) = _point_gap_vjp!(F, cache, X, 
 function _point_gap_vjp!(F, cache::ContactPairCache, X, U, w)
     num_facets(cache.side_b) == 0 && return F
     _gap_vjp_kernel!(KA.get_backend(U))(
-        F.data, w, cache.contact_points, _light_kernel_args(cache)..., _second_facets(cache), X, U; ndrange = _ndrange(cache)
+        F.data, w, cache.contact_points, _light_kernel_args(cache)..., _second_facets(cache), X, U; ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return F
 end
@@ -389,7 +405,7 @@ gap_hvp!(F, cache::GaussPointPairCache, X, U, w, V) = _point_gap_hvp!(F, cache, 
 function _point_gap_hvp!(F, cache::ContactPairCache, X, U, w, V)
     num_facets(cache.side_b) == 0 && return F
     _gap_hvp_kernel!(KA.get_backend(U))(
-        F.data, w, cache.contact_points, _light_kernel_args(cache)..., _second_facets(cache), X, U, V.data; ndrange = _ndrange(cache)
+        F.data, w, cache.contact_points, _light_kernel_args(cache)..., _second_facets(cache), X, U, V.data; ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return F
 end
@@ -409,7 +425,7 @@ function _point_gap_jacobian_coo(cache::ContactPairCache, X, U)
     Vs = KA.allocate(backend, eltype(U), n)
     n == 0 && return Is, Js, Vs
     _gap_jacobian_coo_kernel!(backend)(
-        Is, Js, Vs, cache.contact_points, _light_kernel_args(cache)..., _second_facets(cache), X, U; ndrange = _ndrange(cache)
+        Is, Js, Vs, cache.contact_points, _light_kernel_args(cache)..., _second_facets(cache), X, U; ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return Is, Js, Vs
 end
@@ -420,12 +436,15 @@ $(TYPEDSIGNATURES)
 """
 gap_hessian_coo(cache::GaussPointPairCache, X, U, w) = _point_gap_hessian_coo(cache, X, U, w)
 
-function _point_gap_hessian_coo(cache::ContactPairCache, X, U, w)
-    slots = _facet_slots(_second_facets(cache))
+_point_gap_hessian_coo(cache::ContactPairCache, X, U, w) =
+    _point_gap_hessian_coo(_second_facets(cache), cache, X, U, w)
+
+function _point_gap_hessian_coo(second, cache::ContactPairCache, X, U, w)
+    slots = _facet_slots(second)
     Is, Js, Vs = _allocate_stiffness_coo(cache, U, _num_local_dofs(cache.side_a.basis, cache.side_b.basis, slots))
     num_facets(cache.side_b) == 0 && return Is, Js, Vs
     _gap_hessian_coo_kernel!(KA.get_backend(U))(
-        Is, Js, Vs, w, cache.contact_points, _light_kernel_args(cache)..., _second_facets(cache), X, U; ndrange = _ndrange(cache)
+        Is, Js, Vs, w, cache.contact_points, _light_kernel_args(cache)..., second, X, U; ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return Is, Js, Vs
 end

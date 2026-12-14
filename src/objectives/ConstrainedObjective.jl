@@ -288,9 +288,12 @@ function FES.hessian(o::ConstrainedObjective, u, p)
     dof = assembler(o).dof
     n = size(H, 1)
 
+    unknowns = [_unknown_index(dof, k) for k in 1:length(o.constraint_force)]
+
     rows, cols, vals = constraint_jacobian_coo(o.constraint, p)
-    keep = [_unknown_index(dof, k) > 0 for k in cols]
-    J = sparse(rows[keep], [_unknown_index(dof, k) for k in cols[keep]], vals[keep], length(c), n)
+    cols = unknowns[cols]
+    keep = cols .> 0
+    J = sparse(rows[keep], cols[keep], vals[keep], length(c), n)
     K = J' * Diagonal(_al_stiffness.(c, λ, κ)) * J
 
     Is, Js, Vs = map(
@@ -298,8 +301,7 @@ function FES.hessian(o::ConstrainedObjective, u, p)
         constraint_hessian_coo(o.constraint, p, .-_al_multiplier.(c, λ, κ)),
         multiplier_hessian_coo(o.constraint, p, o.multipliers)
     )
-    Is = [_unknown_index(dof, k) for k in Is]
-    Js = [_unknown_index(dof, k) for k in Js]
+    Is, Js = unknowns[Is], unknowns[Js]
     keep = (Is .> 0) .& (Js .> 0)
     C = sparse(Is[keep], Js[keep], Vs[keep], n, n)
     return H + K + C
@@ -387,7 +389,8 @@ function FES.solve!(predictor::ConstrainedPredictor, o::ConstrainedObjective, u,
         FEC._update_for_assembly!(p, asm.dof, u)
         ΔU .-= p.field
 
-        FES.update_preconditioner!(P, o, u, p)
+        H = FES.hessian(o, u, p)
+        FES.update_preconditioner!(P, H)
         FEC.assemble_matrix_action!(
             F, asm.vector_pattern, predictor.dof, stiffness_action!, p.field.data, ΔU.data, p;
             use_inplace_methods = FEC._use_inplace_methods(asm)
@@ -398,7 +401,7 @@ function FES.solve!(predictor::ConstrainedPredictor, o::ConstrainedObjective, u,
         rhs .+= _constraint_hvp!(o, p, ΔU)
         rhs .*= -1
         u .+= FES.solve!(
-            predictor.linear_solver, FES.hessian(o, u, p), rhs, P;
+            predictor.linear_solver, H, rhs, P;
             atol = 0., rtol = predictor.relative_tol
         )
 
