@@ -148,7 +148,7 @@ end
 ###############################################################################
 @kernel function _gap_point_kernel!(
     points, basis_a::SurfaceBasis{PD, NNa}, basis_b::SurfaceBasis{PD, NNb}, qpoints_b,
-    facets_a, facets_b, interactions, X, U, projection_tolerance
+    weights_b, facets_a, facets_b, interactions, X, U, projection_tolerance
 ) where {PD, NNa, NNb}
     q, b = @index(Global, NTuple)
     P = eltype(points)
@@ -166,7 +166,8 @@ end
         n, _ = normal_and_measure(J)
         gap = dot(n, xq - x̄)
     end
-    points[q, b] = P(a > 0, a, gap, zero(gap), ξ)
+    JxW = _reference_JxW(basis_b, qpoints_b, weights_b, facets_b, X, b, q)
+    points[q, b] = P(a > 0, a, gap, JxW, ξ)
 end
 
 @kernel function _gap_jvp_kernel!(Jv, points, basis_a, basis_b, qpoints_b, facets_a, facets_b, second, X, U, V)
@@ -296,33 +297,18 @@ end
 
 # refill the records of the cache with the projections that define the gaps
 function _update_gap_points!(cache::ContactPairCache, X, U)
+    _invalidate!(cache.projection_state)
     _gap_point_kernel!(KA.get_backend(U))(
-        cache.contact_points, _light_kernel_args(cache)..., cache.interactions,
+        cache.contact_points, _kernel_args(cache)...,
         X, U, cache.projection_tolerance; ndrange = _ndrange(cache)
     )
     return cache.contact_points
 end
 
-"""
-$(TYPEDSIGNATURES)
-Number of gap constraints of a contact pair, one per secondary quadrature point.
-"""
-num_gaps(cache::ContactPairCache) = prod(_ndrange(cache))
-
-"""
-$(TYPEDSIGNATURES)
-Signed normal gap of every secondary quadrature point in the configuration
-`X + U`, written to the `num_quadrature_points x num_facets(side_b)` array
-`g`. Points without a valid projection get `inactive_gap`.
-
-The projections are kept in `cache` and reused by [`gap_jvp!`](@ref),
-[`gap_vjp!`](@ref), [`gap_hvp!`](@ref), [`gap_jacobian_coo`](@ref) and
-[`gap_hessian_coo`](@ref), which therefore have to follow a call to this
-function in the same configuration.
-"""
-function signed_gaps!(g, cache::ContactPairCache, X, U, inactive_gap)
-    _check_fields(cache, X, U)
-    num_facets(cache.side_b) == 0 && return g
+# the same with the gaps smoothed if the cache asks for it, reusing the
+# records if the configuration did not change
+function _update_signed_gap_points!(cache::ContactPairCache, X, U)
+    _is_current(cache.projection_state, SIGNED_GAP, X, U) && return cache.contact_points
     points = _update_gap_points!(cache, X, U)
     if cache.gap_smoothing > 0
         _smoothed_gap_kernel!(KA.get_backend(U))(
@@ -330,6 +316,38 @@ function signed_gaps!(g, cache::ContactPairCache, X, U, inactive_gap)
             X, U, cache.projection_tolerance; ndrange = _ndrange(cache)
         )
     end
+    _set_current!(cache.projection_state, SIGNED_GAP, X, U)
+    return points
+end
+
+"""
+$(TYPEDSIGNATURES)
+Shape of the array of gap constraints of a contact pair: one per secondary
+quadrature point (`num_quadrature_points x num_facets`) or, for
+[`Mortar`](@ref), a vector with one per vertex of the secondary surface.
+"""
+gap_dims(cache::GaussPointPairCache) = _ndrange(cache)
+
+"""
+$(TYPEDSIGNATURES)
+Number of gap constraints of a contact pair.
+"""
+num_gaps(cache::ContactPairCache) = prod(gap_dims(cache))
+
+"""
+$(TYPEDSIGNATURES)
+Signed normal gaps in the configuration `X + U`, written to the array `g` of
+size [`gap_dims`](@ref). Those without a valid projection get `inactive_gap`.
+
+The projections are kept in `cache` and reused by [`gap_jvp!`](@ref),
+[`gap_vjp!`](@ref), [`gap_hvp!`](@ref), [`gap_jacobian_coo`](@ref) and
+[`gap_hessian_coo`](@ref), which therefore have to follow a call to this
+function in the same configuration.
+"""
+function signed_gaps!(g, cache::GaussPointPairCache, X, U, inactive_gap)
+    _check_fields(cache, X, U)
+    num_facets(cache.side_b) == 0 && return g
+    points = _update_signed_gap_points!(cache, X, U)
     map!(p -> ifelse(p.active, p.gap, inactive_gap), g, points)
     return g
 end
@@ -338,7 +356,9 @@ end
 $(TYPEDSIGNATURES)
 Derivative of the gaps in the direction of the nodal field `V`.
 """
-function gap_jvp!(Jv, cache::ContactPairCache, X, U, V)
+gap_jvp!(Jv, cache::GaussPointPairCache, X, U, V) = _point_gap_jvp!(Jv, cache, X, U, V)
+
+function _point_gap_jvp!(Jv, cache::ContactPairCache, X, U, V)
     num_facets(cache.side_b) == 0 && return Jv
     _gap_jvp_kernel!(KA.get_backend(U))(
         Jv, cache.contact_points, _light_kernel_args(cache)..., _second_facets(cache), X, U, V.data; ndrange = _ndrange(cache)
@@ -350,7 +370,9 @@ end
 $(TYPEDSIGNATURES)
 Add ``\\sum_q w_q \\nabla g_q`` to the nodal field `F`.
 """
-function gap_vjp!(F, cache::ContactPairCache, X, U, w)
+gap_vjp!(F, cache::GaussPointPairCache, X, U, w) = _point_gap_vjp!(F, cache, X, U, w)
+
+function _point_gap_vjp!(F, cache::ContactPairCache, X, U, w)
     num_facets(cache.side_b) == 0 && return F
     _gap_vjp_kernel!(KA.get_backend(U))(
         F.data, w, cache.contact_points, _light_kernel_args(cache)..., _second_facets(cache), X, U; ndrange = _ndrange(cache)
@@ -362,7 +384,9 @@ end
 $(TYPEDSIGNATURES)
 Add ``\\sum_q w_q \\nabla^2 g_q V`` to the nodal field `F`.
 """
-function gap_hvp!(F, cache::ContactPairCache, X, U, w, V)
+gap_hvp!(F, cache::GaussPointPairCache, X, U, w, V) = _point_gap_hvp!(F, cache, X, U, w, V)
+
+function _point_gap_hvp!(F, cache::ContactPairCache, X, U, w, V)
     num_facets(cache.side_b) == 0 && return F
     _gap_hvp_kernel!(KA.get_backend(U))(
         F.data, w, cache.contact_points, _light_kernel_args(cache)..., _second_facets(cache), X, U, V.data; ndrange = _ndrange(cache)
@@ -372,13 +396,15 @@ end
 
 """
 $(TYPEDSIGNATURES)
-Jacobian of the gaps in coordinate format, with the gap of quadrature point
-`q` of facet `b` in row `(b - 1) * num_quadrature_points + q`.
+Jacobian of the gaps in coordinate format, with rows in the order of the
+array of [`signed_gaps!`](@ref).
 """
-function gap_jacobian_coo(cache::ContactPairCache, X, U)
+gap_jacobian_coo(cache::GaussPointPairCache, X, U) = _point_gap_jacobian_coo(cache, X, U)
+
+function _point_gap_jacobian_coo(cache::ContactPairCache, X, U)
     backend = KA.get_backend(U)
     slots = _facet_slots(_second_facets(cache))
-    n = num_gaps(cache) * _num_local_dofs(cache.side_a.basis, cache.side_b.basis, slots)
+    n = prod(_ndrange(cache)) * _num_local_dofs(cache.side_a.basis, cache.side_b.basis, slots)
     Is, Js = KA.allocate(backend, Int, n), KA.allocate(backend, Int, n)
     Vs = KA.allocate(backend, eltype(U), n)
     n == 0 && return Is, Js, Vs
@@ -392,7 +418,9 @@ end
 $(TYPEDSIGNATURES)
 ``\\sum_q w_q \\nabla^2 g_q`` in coordinate format.
 """
-function gap_hessian_coo(cache::ContactPairCache, X, U, w)
+gap_hessian_coo(cache::GaussPointPairCache, X, U, w) = _point_gap_hessian_coo(cache, X, U, w)
+
+function _point_gap_hessian_coo(cache::ContactPairCache, X, U, w)
     slots = _facet_slots(_second_facets(cache))
     Is, Js, Vs = _allocate_stiffness_coo(cache, U, _num_local_dofs(cache.side_a.basis, cache.side_b.basis, slots))
     num_facets(cache.side_b) == 0 && return Is, Js, Vs

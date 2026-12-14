@@ -5,13 +5,15 @@ Non-penetration between pairs of mesh surfaces for a
 `Contact.py`.
 
 There is one constraint per quadrature point of the secondary surfaces, the
-signed normal gap to the primary surface, so the multipliers are contact
-forces (not pressures). Points without a projection onto the primary surface
-get the positive value `inactive_gap`.
+signed normal gap to the primary surface, or with `discretization = Mortar()`
+one per vertex, an average of that gap around it. Either way the multipliers
+are contact forces (not pressures). Gaps without a projection onto the primary
+surface get the positive value `inactive_gap`.
 
 Friction adds ``\\sum_q \\lambda_q \\psi(|\\tau_q|)`` to the objective with
-the multipliers ``\\lambda_q`` as normal forces and the slip ``\\tau_q``
-measured from the closest points at the end of the last load step.
+the multipliers ``\\lambda_q`` as normal forces (with `Mortar()` their share
+at each quadrature point) and the slip ``\\tau_q`` measured from the closest
+points at the end of the last load step.
 
 The gap has kinks where a point slides from one primary facet to the next,
 which can stall the `AugmentedLagrangeSolver` at tight tolerances.
@@ -22,9 +24,9 @@ good start: `tol = 2.e-7`, `penalty_scaling = 1.1`,
 `tol = 1.e-7` and `max_trust_iters = 500`.
 
 Interfaces with more quadrature points than nodes, common in 3D, also slow
-down the multipliers near the solution, with or without smoothing. A moderate
-penalty and a looser `tol` on fine meshes help, see
-`examples/mechanics/four_block_3d`.
+down the multipliers near the solution, with or without smoothing. `Mortar()`
+avoids this with fewer constraints. Otherwise a moderate penalty and a looser
+`tol` on fine meshes help, see `examples/mechanics/four_block_3d`.
 $(TYPEDFIELDS)
 """
 struct ContactConstraint{
@@ -48,7 +50,7 @@ friction model such as `CoulombFriction(μ, s_reg)` for all pairs, or a vector
 with one model per pair. With `total_slip = true` slip is measured from the
 undeformed configuration, as in OptimiSM's `FourBodyContact` example, which
 only suits monotonic sliding. The remaining keywords go to
-`ContactMechanics.ContactPairCache` (e.g. `max_neighbors`,
+`ContactMechanics.ContactPairCache` (e.g. `discretization`, `max_neighbors`,
 `search_tolerance`, `projection_tolerance`, `gap_smoothing`, `q_degree`).
 """
 function ContactConstraint(
@@ -70,7 +72,7 @@ function _constraint_ranges(con::ContactConstraint)
     return [(c, s - ContactMechanics.num_gaps(c) + 1:s) for (c, s) in zip(con.contact_caches, stops)]
 end
 
-_gap_array(v, cache, range) = reshape(view(v, range), size(cache.contact_points))
+_gap_array(v, cache, range) = reshape(view(v, range), ContactMechanics.gap_dims(cache))
 
 num_constraints(con::ContactConstraint) = sum(ContactMechanics.num_gaps, con.contact_caches)
 
@@ -149,7 +151,7 @@ end
 ###############################################################################
 function _set_normal_forces!(con::ContactConstraint, λ)
     for (friction, (cache, r)) in zip(con.friction_caches, _constraint_ranges(con))
-        copyto!(friction.normal_forces, _gap_array(λ, cache, r))
+        ContactMechanics.set_normal_forces!(friction, cache, _gap_array(λ, cache, r))
     end
     return con.friction_caches
 end

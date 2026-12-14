@@ -284,12 +284,18 @@ _light_kernel_args(cache::ContactPairCache) = (
 
 # Project every secondary quadrature point in the configuration X + U. The
 # records live in the cache unless U has a different element type (e.g. dual
-# numbers), in which case a temporary array is used.
+# numbers), in which case a temporary array is used. They are reused if the
+# configuration did not change.
 function _update_contact_points!(cache::ContactPairCache, X, U)
     backend = KA.get_backend(U)
     T = promote_type(eltype(X), eltype(U))
     points = cache.contact_points
-    if T !== _value_type(eltype(points))
+    state = cache.projection_state
+    in_cache = T === _value_type(eltype(points))
+    if in_cache
+        _is_current(state, CLOSEST_POINT, X, U) && return points
+        _invalidate!(state)
+    else
         P = contact_point_type(cache.side_a.basis, T)
         points = KA.allocate(backend, P, size(points))
     end
@@ -297,6 +303,7 @@ function _update_contact_points!(cache::ContactPairCache, X, U)
         points, _kernel_args(cache)..., X, U, cache.projection_tolerance;
         ndrange = _ndrange(cache)
     )
+    in_cache && _set_current!(state, CLOSEST_POINT, X, U)
     return points
 end
 
@@ -313,10 +320,11 @@ end
 $(TYPEDSIGNATURES)
 Signed gap at every quadrature point of the secondary surface,
 `num_quadrature_points x num_facets(side_b)`: negative in penetration and
-`Inf` where the point has no valid projection onto the primary surface.
+`Inf` where the point has no valid projection onto the primary surface. With
+[`Mortar`](@ref) a vector with the averaged gap of every multiplier instead.
 Uses the candidates of the last [`update_interactions!`](@ref).
 """
-function contact_gaps(cache::ContactPairCache, X, U)
+function contact_gaps(cache::GaussPointPairCache, X, U)
     _check_fields(cache, X, U)
     backend = KA.get_backend(U)
     gaps = KA.allocate(backend, eltype(U), _ndrange(cache))

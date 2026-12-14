@@ -9,7 +9,7 @@ mesh_file = Base.source_dir() * "/four_block.geo"
 output_file = splitext(mesh_file)[1] * "-output.exo"
 
 # Times
-times = TimeStepper(0., 0.8, 16)
+times = TimeStepper(0., 0.8, 20)
 
 # Physics
 physics = (;
@@ -61,12 +61,18 @@ contact_pairs = [
 ]
 constraint = ContactConstraint(
     sim.mesh, contact_pairs;
+    discretization = Mortar(),
     friction = [CoulombFriction(μ, 1.e-4) for μ in (0.25, 0.65, 0.45)],
     total_slip = true
 )
 # the middle blocks are held by contact only: with a much larger penalty
 # large load steps throw them out of the stack
-objective = ConstrainedObjective(Cthonios.get_objective(sim), constraint, u, p; penalty = 10.)
+# the blocks start a tiny gap apart. a multiplier_scale above 1 makes every contact
+# active from the start, or nothing would hold the middle blocks in the first step
+objective = ConstrainedObjective(
+    Cthonios.get_objective(sim), constraint, u, p;
+    penalty = 10., multiplier_scale = 2.
+)
 
 # Solver
 # finer meshes or more quadrature points need a looser tolerance, e.g. 5.e-6
@@ -87,7 +93,7 @@ nonlinear_solver = AugmentedLagrangeSolver(
         tr_size = 0.05,
         min_tr_size = 1.e-15,
         tol = tol / 2,
-        verbose = false
+        verbose = true
     )
 )
 solver = ImplicitSolver(nonlinear_solver, preconditioner, predictor; timer = timer)

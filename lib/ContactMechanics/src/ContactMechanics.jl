@@ -1,5 +1,6 @@
 module ContactMechanics
 
+export AbstractContactDiscretization
 export AbstractContactFormulation
 export AbstractFrictionModel
 export BarrierContact
@@ -8,6 +9,8 @@ export ContactPairCache
 export ContactSurface
 export CoulombFriction
 export FrictionCache
+export GaussPointToSurface
+export Mortar
 export PenaltyContact
 export assemble_contact_matrix_action!
 export assemble_contact_vector!
@@ -39,6 +42,28 @@ Lagrangian, ...).
 """
 abstract type AbstractContactFormulation end
 
+"""
+$(TYPEDEF)
+Supertype of the ways to turn the gap between two surfaces into discrete gaps
+that a formulation acts on, see [`GaussPointToSurface`](@ref) and
+[`Mortar`](@ref).
+"""
+abstract type AbstractContactDiscretization end
+
+"""
+$(TYPEDEF)
+Contact acts on the gap at every quadrature point of the secondary surface.
+"""
+struct GaussPointToSurface <: AbstractContactDiscretization end
+
+"""
+$(TYPEDEF)
+Contact acts on weighted averages of the gap, one per vertex of the secondary
+surface, see `MortarContact.jl`. The quadrature rule sets the accuracy of the
+averages but not their number.
+"""
+struct Mortar <: AbstractContactDiscretization end
+
 include("SurfaceInterpolation.jl")
 include("ContactSurface.jl")
 include("ClosestPointProjection.jl")
@@ -52,5 +77,6 @@ include("GapConstraint.jl")
 include("SmoothedGap.jl")
 include("PatchGap.jl")
 include("Friction.jl")
+include("MortarContact.jl")
 
 end # module ContactMechanics

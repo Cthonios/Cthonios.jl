@@ -69,7 +69,7 @@ Add contact between the sidesets of `contact_pairs` (in `mesh`) to the
 quasi-static `objective`. `friction` is a friction model such as
 `CoulombFriction(μ, s_reg)` for all pairs, or a vector with one model per
 pair. The remaining keywords go to
-`ContactMechanics.ContactPairCache` (e.g. `max_neighbors`,
+`ContactMechanics.ContactPairCache` (e.g. `discretization`, `max_neighbors`,
 `search_tolerance`, `projection_tolerance`, `q_degree`).
 """
 function ContactObjective(

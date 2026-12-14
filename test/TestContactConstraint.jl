@@ -1,12 +1,12 @@
 # Augmented Lagrangian contact between two meshed blocks, on the problem of
 # TestContactObjective.jl.
 function contact_constraint_helper(
-    δ, n_steps; friction = nothing, shear = t -> 0., press = t -> t, penalty = 4.
+    δ, n_steps; friction = nothing, shear = t -> 0., press = t -> t, penalty = 4., settings...
 )
     sim, _ = contact_sim_helper(δ, n_steps; shear = shear, press = press, contact_pairs = ContactPair[])
     u, p = Cthonios.get_unknowns_and_parameters(sim)
     constraint = ContactConstraint(
-        sim.mesh, [ContactPair("interface_bottom", "interface_top")]; friction = friction
+        sim.mesh, [ContactPair("interface_bottom", "interface_top")]; friction = friction, settings...
     )
     o = ConstrainedObjective(Cthonios.get_objective(sim), constraint, u, p; penalty = penalty)
     return sim, o, u, p
@@ -27,9 +27,9 @@ end
 
 # value, gradient, Hessian, Hessian vector product and multiplier derivative
 # agree, with some points in contact and some not
-function test_contact_constraint_derivatives(friction; helper = contact_constraint_helper)
+function test_contact_constraint_derivatives(friction; helper = contact_constraint_helper, settings...)
     Random.seed!(5)
-    sim, o, u, p = helper(0.1, 1; friction = friction)
+    sim, o, u, p = helper(0.1, 1; friction = friction, settings...)
     dof = o.assembler.dof
     U = create_field(o)
     U.data .+= 2.e-3 * randn(length(U.data))
@@ -70,9 +70,9 @@ end
 
 # without friction the gap closes exactly and the interface carries the
 # uniaxial pressure p = (δ - g0) E / 2
-function test_contact_constraint_two_blocks(; kwargs...)
+function test_contact_constraint_two_blocks(; settings = (;), kwargs...)
     δ = 0.1
-    _, o, u, p = contact_constraint_helper(δ, 2)
+    _, o, u, p = contact_constraint_helper(δ, 2; settings...)
     solver = contact_constraint_solver(o, u, p; kwargs...)
     FES.initialize!(o, u, p)
     for _ in 1:2
@@ -83,12 +83,12 @@ function test_contact_constraint_two_blocks(; kwargs...)
 end
 
 # press then drag, see test_contact_objective_friction
-function test_contact_constraint_friction(μ, slides; kwargs...)
+function test_contact_constraint_friction(μ, slides; settings = (;), kwargs...)
     drag = 0.2
     sim, o, u, p = contact_constraint_helper(
         0.05, 4;
         press = t -> min(2. * t, 1.), shear = t -> drag * max(2. * t - 1., 0.),
-        friction = CoulombFriction(μ, 1.e-5)
+        friction = CoulombFriction(μ, 1.e-5), settings...
     )
     solver = contact_constraint_solver(o, u, p; kwargs...)
     top = unique(vec(sim.mesh.sideset_side_nodes["interface_top"]))
@@ -141,7 +141,7 @@ end
 # examples/mechanics/four_block_3d on a coarser mesh
 function four_block_helper(
     δ, n_steps; friction = [CoulombFriction(μ, 1.e-4) for μ in (0.25, 0.65, 0.45)],
-    press = t -> t, drag = (0., 0.), shear = t -> 0., total_slip = false
+    press = t -> t, drag = (0., 0.), shear = t -> 0., total_slip = false, settings...
 )
     mesh_file = (@__DIR__) * "/mesh/four_block.geo"
     output_file = joinpath(mktempdir(), "four_block.exo")
@@ -167,7 +167,7 @@ function four_block_helper(
     u, p = Cthonios.get_unknowns_and_parameters(sim)
     constraint = ContactConstraint(
         sim.mesh, [ContactPair("top_$i", "bottom_$(i + 1)") for i in 1:3];
-        friction = friction, total_slip = total_slip
+        friction = friction, total_slip = total_slip, settings...
     )
     o = ConstrainedObjective(Cthonios.get_objective(sim), constraint, u, p; penalty = 10.)
     return sim, o, u, p
@@ -195,7 +195,7 @@ function four_block_interface_forces(sim, o, p)
     frictions = Cthonios._set_normal_forces!(con, o.multipliers)
     return map(1:3) do i
         cache = con.contact_caches[i]
-        λ = frictions[i].normal_forces
+        λ = Cthonios._gap_array(o.multipliers, Cthonios._constraint_ranges(con)[i]...)
         friction = CM.assemble_contact_vector!(create_field(o), frictions[i], cache, p.coords, p.field)
         contact = CM.gap_vjp!(create_field(o), cache, p.coords, p.field, -λ)
         upper = unique(vec(sim.mesh.sideset_side_nodes["bottom_$(i + 1)"]))
@@ -222,8 +222,8 @@ function four_block_step!(solver, sim, o, u, p; tol = 2.e-7)
 end
 
 # compressed as in the example, with no net shear by symmetry
-function test_four_block_compression()
-    sim, o, u, p = four_block_helper(0.8, 16; total_slip = true)
+function test_four_block_compression(; settings...)
+    sim, o, u, p = four_block_helper(0.8, 16; total_slip = true, settings...)
     solver = four_block_solver(o, u, p)
     FES.initialize!(o, u, p)
     λ_old = 0.
@@ -237,12 +237,12 @@ end
 
 # drag the top of the compressed stack obliquely to the mesh: the interface
 # with a small μ slides along the drag and the others stick
-function test_four_block_drag()
+function test_four_block_drag(; settings...)
     direction = [0.6, 0., -0.8]
     sim, o, u, p = four_block_helper(
         0.2, 12;
         friction = [CoulombFriction(μ, 1.e-4) for μ in (0.1, 0.65, 0.45)],
-        press = t -> min(3. * t, 1.), shear = t -> max(1.5 * t - 0.5, 0.), drag = (0.24, -0.32)
+        press = t -> min(3. * t, 1.), shear = t -> max(1.5 * t - 0.5, 0.), drag = (0.24, -0.32), settings...
     )
     tol = 5.e-6 # the multipliers stall at tighter tolerances
     solver = four_block_solver(o, u, p; tol = tol)
@@ -260,18 +260,19 @@ end
 @testset "ContactConstraint" begin
     test_constrained_predictor(nothing)
     test_constrained_predictor(CoulombFriction(0.3, 1.e-5))
-    test_contact_constraint_derivatives(nothing)
-    test_contact_constraint_derivatives(CoulombFriction(0.3, 1.e-4))
-    test_contact_constraint_derivatives(CoulombFriction(0.3, 1.e-1))
-    test_contact_constraint_derivatives(nothing; helper = four_block_helper)
-    for s_reg in (1.e-4, 1.e-1)
-        test_contact_constraint_derivatives(CoulombFriction(0.3, s_reg); helper = four_block_helper)
-    end
-    test_four_block_compression()
-    test_four_block_drag()
-    for second_order in (true, false)
-        test_contact_constraint_two_blocks(; use_second_order_update = second_order)
-        test_contact_constraint_friction(0.1, true; use_second_order_update = second_order)
-        test_contact_constraint_friction(5., false; use_second_order_update = second_order)
+    for discretization in (GaussPointToSurface(), Mortar())
+        settings = (; discretization = discretization)
+        for friction in (nothing, CoulombFriction(0.3, 1.e-4), CoulombFriction(0.3, 1.e-1))
+            test_contact_constraint_derivatives(friction; settings...)
+            test_contact_constraint_derivatives(friction; helper = four_block_helper, settings...)
+        end
+        for second_order in (true, false)
+            kwargs = (; settings = settings, use_second_order_update = second_order)
+            test_contact_constraint_two_blocks(; kwargs...)
+            test_contact_constraint_friction(0.1, true; kwargs...)
+            test_contact_constraint_friction(5., false; kwargs...)
+        end
+        test_four_block_compression(; settings...)
+        test_four_block_drag(; settings...)
     end
 end

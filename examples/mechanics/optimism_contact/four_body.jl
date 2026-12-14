@@ -57,6 +57,7 @@ contact_pairs = [
 ]
 constraint = ContactConstraint(
     sim.mesh, contact_pairs;
+    discretization = Mortar(),
     friction = [CoulombFriction(μ, 5.e-6) for μ in (0.25, 0.65, 0.45)],
     total_slip = true,
     q_degree = 3,
@@ -87,7 +88,7 @@ nonlinear_solver = AugmentedLagrangeSolver(
         tr_size = 0.05,
         min_tr_size = 1.e-15,
         tol = 1.e-7,
-        verbose = true
+        verbose = false
     )
 )
 solver = ImplicitSolver(nonlinear_solver, preconditioner, predictor; timer = timer)

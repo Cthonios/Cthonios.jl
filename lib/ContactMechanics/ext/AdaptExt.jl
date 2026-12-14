@@ -12,6 +12,11 @@ end
 
 Adapt.@adapt_structure ContactSurface
 
+# the copy has its own contact points, which are not tracked yet
+function Adapt.adapt_structure(to, state::ContactMechanics.ProjectionState)
+    return ContactMechanics.ProjectionState(Adapt.adapt(to, state.X[1:0]), Adapt.adapt(to, state.U[1:0]))
+end
+
 Adapt.@adapt_structure FrictionCache
 
 end # module

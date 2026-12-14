@@ -52,13 +52,15 @@ $(TYPEDSIGNATURES)
 Contact surface from the sideset `sset_name` of an `UnstructuredMesh`. The
 facet element type is the boundary element of the volume element of the block
 the sideset lives on; `interp_type` and `p_degree` are interpreted as in
-`FiniteElementContainers.FunctionSpace`.
+`FiniteElementContainers.FunctionSpace`. `discretization` sets the default of
+`q_degree`.
 """
 function ContactSurface(
     mesh, sset_name::String;
     interp_type = Lagrange,
     p_degree::Union{Nothing, Int} = nothing,
-    q_degree::Union{Nothing, Int} = nothing
+    q_degree::Union{Nothing, Int} = nothing,
+    discretization::AbstractContactDiscretization = GaussPointToSurface()
 )
     sset_name = String(sset_name)
     block = _sideset_block(mesh, sset_name)
@@ -71,7 +73,7 @@ function ContactSurface(
     facets = _sideset_facets(mesh, sset_name, block, volume_element)
 
     if q_degree === nothing
-        q_degree = polynomial_degree(surface_element) + 1
+        q_degree = default_q_degree(discretization, surface_element)
     end
     return ContactSurface(surface_element, facets; q_degree = q_degree)
 end
@@ -101,6 +103,8 @@ function pad_surfaces(surfs::AbstractVector{<:ContactSurface})
     nm = maximum(s -> monomial_capacity(s.basis), surfs)
     return [pad_surface(s, Val(nn), Val(nm)) for s in surfs]
 end
+
+default_q_degree(::GaussPointToSurface, el) = polynomial_degree(el) + 1
 
 function _sideset_block(mesh, sset_name::String)
     elems = mesh.sideset_elems[sset_name]

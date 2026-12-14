@@ -397,8 +397,7 @@ function update_normal_forces!(
         _check_fields(cache, X, U)
         num_facets(cache.side_b) == 0 && continue
         λ, λ_new = friction.normal_forces, friction.normal_forces_new
-        points = _update_contact_points!(cache, X, U)
-        _normal_force_kernel!(KA.get_backend(U))(λ_new, form, points; ndrange = _ndrange(cache))
+        _normal_forces!(λ_new, form, cache, X, U)
         change += mapreduce((x, y) -> abs2(x - y), +, λ_new, λ)
         scale += sum(abs2, λ_new)
     end
@@ -407,6 +406,22 @@ function update_normal_forces!(
         copyto!(friction.normal_forces, friction.normal_forces_new)
     end
     return false
+end
+
+"""
+$(TYPEDSIGNATURES)
+Set the normal forces that scale friction to the multipliers `λ` of the gap
+constraints, an array of size [`gap_dims`](@ref).
+"""
+function set_normal_forces!(friction::FrictionCache, ::GaussPointPairCache, λ)
+    copyto!(friction.normal_forces, λ)
+    return friction
+end
+
+function _normal_forces!(λ, form, cache::GaussPointPairCache, X, U)
+    points = _update_contact_points!(cache, X, U)
+    _normal_force_kernel!(KA.get_backend(U))(λ, form, points; ndrange = _ndrange(cache))
+    return λ
 end
 
 function contact_energy(friction::FrictionCache, cache::ContactPairCache, X, U)
