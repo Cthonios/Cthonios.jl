@@ -190,9 +190,26 @@ end
     basis_a::SurfaceBasis{2, NNa}, basis_b::SurfaceBasis{2, NNb},
     qpoints_b, facets_a, facets_b, second::_PatchData{K}, p::ContactPoint, q, b, X, U
 ) where {NNa, NNb, K}
-    facets, rim_edges, τ, _ = second
+    slots = ntuple(k -> Int(second[1][(q - 1) * K + k, b]), Val(K))
+    return _patch_linearization(basis_a, basis_b, qpoints_b, facets_a, facets_b, second, slots, p, q, b, X, U)
+end
+
+# a single facet has the gap of that facet
+@inline function _patch_linearization(
+    basis_a, basis_b, qpoints_b, facets_a, facets_b, second, a::Tuple{Int}, p::ContactPoint, q, b, X, U
+)
+    _, lin, Nq = _signed_gap_linearization(
+        basis_a, basis_b, qpoints_b, facets_a, facets_b, nothing, p, q, b, X, U
+    )
+    return a, lin, Nq
+end
+
+@inline function _patch_linearization(
+    basis_a::SurfaceBasis{2, NNa}, basis_b::SurfaceBasis{2, NNb}, qpoints_b, facets_a, facets_b,
+    second, slots::Tuple{Int, Int, Vararg{Int}}, p::ContactPoint, q, b, X, U
+) where {NNa, NNb}
+    _, rim_edges, τ, _ = second
     a0 = Int(p.primary_facet)
-    slots = ntuple(k -> Int(facets[(q - 1) * K + k, b]), Val(K))
     used = map(>(0), slots)
     a = map(s -> ifelse(s > 0, s, a0), slots)
     Nq = shape_function_values(basis_b, _quadrature_point(qpoints_b, q, Val(2)))
@@ -205,4 +222,44 @@ end
         _edge_scales(basis_a, facet_coordinates(facets_a, X, _Zeros(), s, Val(3), Val(NNa)), rim_edges[s], τ)
     end
     return a, PatchGapLinearization(basis_a, xq, xa, ξ, scales, used), Nq
+end
+
+# Hessian entries of the points in `selected` (linear indices), which use N of
+# their K slots, after `start`
+@kernel function _patch_gap_hessian_coo_kernel!(
+    Is, Js, Vs, w, selected, start, ::Val{N}, points, basis_a, basis_b, qpoints_b, facets_a, facets_b,
+    second::_PatchData{K}, X, U
+) where {N, K}
+    n = @index(Global, Linear)
+    b, q = divrem(selected[n] - 1, size(points, 1)) .+ 1
+    slots = ntuple(k -> Int(second[1][(q - 1) * K + k, b]), Val(N))
+    a, lin, Nq = _patch_linearization(
+        basis_a, basis_b, qpoints_b, facets_a, facets_b, second, slots, points[q, b], q, b, X, U
+    )
+    offset = start + (n - 1) * _num_local_dofs(basis_a, basis_b, a)^2
+    _gap_hessian_coo!(Is, Js, Vs, offset, w[q, b], lin, basis_a, basis_b, facets_a, facets_b, a, b, Nq)
+end
+
+# Most points are away from the facet edges and use few of the K slots, and the
+# size of a block grows with the square of that number. Points are therefore
+# grouped by it, with one kernel launch per group.
+function _point_gap_hessian_coo(second::_PatchData{K}, cache::ContactPairCache, X, U, w) where K
+    backend = KA.get_backend(U)
+    points = cache.contact_points
+    num_used = reshape(sum(>(0), reshape(second[1], K, :); dims = 1), size(points))
+    num_used = vec(map((p, wq, n) -> p.active && wq != 0 ? n : 0, points, w, num_used))
+    groups = map(N -> findall(==(N), num_used), 1:K)
+    sizes = map(N -> _num_local_dofs(cache.side_a.basis, cache.side_b.basis, ntuple(_ -> 0, N))^2, 1:K)
+    stops = cumsum(map(length, groups) .* sizes)
+    Is, Js = KA.allocate(backend, Int, stops[end]), KA.allocate(backend, Int, stops[end])
+    Vs = KA.allocate(backend, eltype(U), stops[end])
+    for N in 1:K
+        n = length(groups[N])
+        n == 0 && continue
+        _patch_gap_hessian_coo_kernel!(backend)(
+            Is, Js, Vs, w, groups[N], stops[N] - n * sizes[N], Val(N), points, _light_kernel_args(cache)..., second, X, U;
+            ndrange = n, workgroupsize = _workgroupsize(cache)
+        )
+    end
+    return Is, Js, Vs
 end

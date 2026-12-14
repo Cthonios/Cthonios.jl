@@ -5,11 +5,11 @@ using Cthonios
 # alternately soft and stiff blocks is compressed, with friction between them.
 
 # file management
-mesh_file = Base.source_dir() * "/four_block.geo"
+mesh_file = Base.source_dir() * "/four_block_tet.geo"
 output_file = splitext(mesh_file)[1] * "-output.exo"
 
 # Times
-times = TimeStepper(0., 0.8, 20)
+times = TimeStepper(0., 0.83, 40)
 
 # Physics
 physics = (;
@@ -39,6 +39,7 @@ dirichlet_bcs = [
     DirichletBC("displ_x", fixed; sideset_name = "bottom_1"),
     DirichletBC("displ_y", fixed; sideset_name = "bottom_1"),
     DirichletBC("displ_z", fixed; sideset_name = "bottom_1"),
+    #
     DirichletBC("displ_x", fixed; sideset_name = "top_4"),
     DirichletBC("displ_y", pushed; sideset_name = "top_4"),
     DirichletBC("displ_z", fixed; sideset_name = "top_4")
@@ -49,7 +50,10 @@ sim = SingleDomainSimulation(
     QuasiStaticObjective,
     mesh_file, output_file,
     times, physics, props;
-    dirichlet_bcs = dirichlet_bcs
+    dirichlet_bcs = dirichlet_bcs,
+    objective_settings = (;
+        assembled_hvp = true
+    )
 )
 u, p = Cthonios.get_unknowns_and_parameters(sim)
 
@@ -82,18 +86,18 @@ preconditioner = CholeskyPreconditioner(objective, u, p, timer)
 predictor = ConstrainedPredictor(objective, u, p, timer)
 nonlinear_solver = AugmentedLagrangeSolver(
     objective, u, p, timer;
-    use_second_order_update = false,
+    use_second_order_update = true,
     penalty_scaling = 1.1,
     target_constraint_decrease_factor = 0.9,
     tol = tol,
     subproblem_settings = (;
-        use_incremental_objective = true,
-        use_preconditioned_inner_product_for_cg = false,
-        max_trust_iters = 500,
+        use_incremental_objective = false,
+        use_preconditioned_inner_product_for_cg = true,
+        max_trust_iters = 50,
         tr_size = 0.05,
         min_tr_size = 1.e-15,
         tol = tol / 2,
-        verbose = true
+        verbose = false
     )
 )
 solver = ImplicitSolver(nonlinear_solver, preconditioner, predictor; timer = timer)

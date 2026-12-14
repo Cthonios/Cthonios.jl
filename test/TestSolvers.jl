@@ -150,4 +150,8 @@ FES.hessian(o::_MatrixObjective, u, p) = o.H
     @test solves(o.H + 1.e-2 * Diagonal(diag(o.H)))
     P = CholeskyPreconditioner(o, nothing, nothing)
     @test solves(o.H + 1.e-2 * Diagonal(diag(o.H)))
+
+    # from a matrix that is already assembled
+    FES.update_preconditioner!(P, A)
+    @test solves(A)
 end

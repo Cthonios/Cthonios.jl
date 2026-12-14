@@ -512,6 +512,13 @@ function test_patch_gap_assembly(type_a, type_b)
     H = dense(CM.gap_hessian_coo(c, X, U, w), n)
     @test H ≈ H' rtol = 1.e-10
     @test H * vec(V) ≈ Hv rtol = 1.e-10
+
+    # only the facets that a point uses have entries, one block per group
+    used = [n for (n, p) in zip(num_blended, c.contact_points) if p.active]
+    @test length(unique(used)) > 1
+    L(n) = CM._num_local_dofs(c.side_a.basis, c.side_b.basis, ntuple(_ -> 0, n))
+    @test length(CM.gap_hessian_coo(c, X, U, w)[3]) == sum(n -> L(n)^2, used)
+    @test isempty(CM.gap_hessian_coo(c, X, U, zero(w))[3])
 end
 
 # slide a point over a bump, across edges, vertices and along the rim: the

@@ -53,11 +53,12 @@ function SingleDomainSimulation(
     contact_formulation::Union{Nothing, AbstractContactFormulation} = nothing,
     contact_friction::Union{Nothing, AbstractFrictionModel, AbstractVector{<:AbstractFrictionModel}} = nothing,
     contact_settings::NamedTuple = (;),
+    objective_settings::NamedTuple = (;),
     use_inplace_methods::Bool = true
 )
     mesh = UnstructuredMesh(mesh_file)
     assembler = setup_assembler(objective_type, mesh)
-    objective = objective_type(assembler)
+    objective = objective_type(assembler; objective_settings...)
     if !isempty(contact_pairs)
         if contact_formulation === nothing
             throw(ArgumentError(

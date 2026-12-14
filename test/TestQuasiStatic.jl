@@ -127,5 +127,60 @@ function test_quasistatic_ramp_and_hold_relaxation()
     end
 end
 
+# The assembled stiffness gives the matrix-free products and follows every
+# input of the tangent, here with a material with state
+function test_quasistatic_assembled_hvp()
+    mesh_file = dirname(Base.source_dir()) * "/examples/mechanics/hole_array/mesh/hole_array.exo"
+    physics = (; Block1 = SolidMechanics(PlaneStrain(), FeFv()))
+    props = Dict("Block1" => Dict{String, Any}(
+        "density" => 1., "bulk modulus" => 100., "shear modulus" => 1.,
+        "G neq" => 5., "relaxation time" => 1.
+    ))
+    fixed(x, t) = 0.
+    pushed(x, t) = -0.1 * t
+    sim = SingleDomainSimulation(
+        QuasiStaticObjective, mesh_file, joinpath(mktempdir(), "out.exo"),
+        TimeStepper(0., 1., 10), physics, props;
+        dirichlet_bcs = [
+            DirichletBC("displ_x", fixed; sideset_name = "yminus_sideset"),
+            DirichletBC("displ_y", fixed; sideset_name = "yminus_sideset"),
+            DirichletBC("displ_y", pushed; sideset_name = "yplus_sideset")
+        ],
+        objective_settings = (; assembled_hvp = true)
+    )
+    o = Cthonios.get_objective(sim)
+    u, p = Cthonios.get_unknowns_and_parameters(sim)
+    free = QuasiStaticObjective(o.assembler)
+    u .= 1.e-3 .* sin.(eachindex(u))
+    v = collect(cos.(eachindex(u)))
+
+    previous = zero(u)
+    function check()
+        expected = copy(FES.hvp(free, u, v, p))
+        @test !isapprox(expected, previous; rtol = 1.e-6)
+        @test FES.hvp(o, u, v, p) ≈ expected rtol = 1.e-10
+        # the matrix is kept, also when something else is assembled in between
+        H = o.tangent.matrix
+        FES.hessian(free, 2 .* u, p)
+        @test FES.hvp(o, u, v, p) ≈ expected rtol = 1.e-10
+        @test o.tangent.matrix === H
+        copyto!(previous, expected)
+    end
+    check()
+    u .*= 2
+    check()
+    FiniteElementContainers.update_time!(p)
+    FiniteElementContainers.update_bc_values!(p, o.assembler)
+    check()
+    p.state_old.data .+= 1.e-2 .* sin.(eachindex(p.state_old.data))
+    check()
+    p.properties.data .*= 1.1
+    check()
+
+    asm = SparseMatrixAssembler(o.assembler.dof; matrix_free = true)
+    @test_throws ArgumentError QuasiStaticObjective(asm; assembled_hvp = true)
+end
+
 test_quasistatic()
+test_quasistatic_assembled_hvp()
 test_quasistatic_ramp_and_hold_relaxation()

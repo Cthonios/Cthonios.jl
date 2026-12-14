@@ -76,6 +76,9 @@ end
 ###############################################################################
 # Kernels
 ###############################################################################
+# The kernels that sum over points keep the default workgroup size: they are
+# cheap, and the order of the sum would vary between evaluations with more threads
+
 # a_A and a_A g_A
 @kernel function _mortar_integral_kernel!(integrals, areas, points, multipliers, hats)
     q, b = @index(Global, NTuple)
@@ -151,7 +154,7 @@ end
 function _mortar_distribution!(values, cache, λ)
     _mortar_distribution_kernel!(KA.get_backend(values))(
         values, λ, cache.contact_points, cache.multipliers, cache.multiplier_hats, cache.multiplier_areas;
-        ndrange = _ndrange(cache)
+        ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return values
 end
@@ -192,7 +195,7 @@ function gap_jacobian_coo(cache::MortarPairCache, X, U)
     n == 0 && return Is, Js, Vs
     _mortar_jacobian_coo_kernel!(KA.get_backend(U))(
         Is, Js, Vs, Jq, Vq, cache.contact_points, cache.multipliers, cache.multiplier_hats,
-        cache.multiplier_areas, length(Vq) ÷ prod(_ndrange(cache)); ndrange = _ndrange(cache)
+        cache.multiplier_areas, length(Vq) ÷ prod(_ndrange(cache)); ndrange = _ndrange(cache), workgroupsize = _workgroupsize(cache)
     )
     return Is, Js, Vs
 end

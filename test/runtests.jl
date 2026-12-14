@@ -67,6 +67,11 @@ if AMDGPU.functional()
     include("TestContactGPU.jl")
     test_contact_gpu(ROCArray)
   end
+
+  @testset "Objectives on AMDGPU" begin
+    include("TestObjectivesGPU.jl")
+    test_assembled_hvp_gpu(ROCArray)
+  end
 end
 
 @testset "Objectives" begin
