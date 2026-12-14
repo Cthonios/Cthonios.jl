@@ -133,31 +133,38 @@ end
 end
 
 # The contact kernels take the primary facets of a point as `a`, one index or,
-# with smoothing, a pair of them. These are the methods for a pair.
+# with smoothing, a tuple of them. These are the methods for a tuple, with
+# y = [x_q; x_a1; x_a2; ...].
 @inline function _gather_y(
-    basis_a::SurfaceBasis{PD, NNa}, basis_b::SurfaceBasis{PD, NNb},
-    facets_a, facets_b, a::NTuple{2, Int}, b, Nq, F
-) where {PD, NNa, NNb}
+    ::SurfaceBasis{PD, NNa}, ::SurfaceBasis{PD, NNb},
+    facets_a, facets_b, a::NTuple{K, Int}, b, Nq, F
+) where {PD, NNa, NNb, K}
     ND = PD + 1
-    f1 = facet_coordinates(facets_a, F, _Zeros(), a[2], Val(ND), Val(NNa))
-    return vcat(
-        _gather_y(basis_a, basis_b, facets_a, facets_b, a[1], b, Nq, F),
-        SVector{ND * NNa, eltype(f1)}(f1.data)
-    )
+    fq = facet_coordinates(facets_b, F, _Zeros(), b, Val(ND), Val(NNb)) * Nq
+    fa = map(ak -> facet_coordinates(facets_a, F, _Zeros(), ak, Val(ND), Val(NNa)), a)
+    return _flatten_y(fq, fa)
 end
 
+@inline function _flatten_y(fq::SVector{ND, T}, fa::NTuple{K, SMatrix{ND, NNa, T, M}}) where {ND, NNa, T, M, K}
+    return SVector{ND + K * M, T}(ntuple(Val(ND + K * M)) do i
+        i <= ND ? fq[i] : fa[(i - ND - 1) ÷ M + 1][(i - ND - 1) % M + 1]
+    end)
+end
+
+# padded nodes of the primary facets are included, with zero weight in y
 @inline function _local_dof_map(
-    basis_b::SurfaceBasis{PD}, facets_a, facets_b, a::NTuple{2, Int}, b, Nq, i
-) where PD
+    basis_b::SurfaceBasis{PD}, facets_a, facets_b, a::NTuple{K, Int}, b, Nq, i
+) where {PD, K}
     ND = PD + 1
-    # smoothing is limited to two node edges
-    n_single = ND * (num_surface_nodes(basis_b) + 2)
-    i <= n_single && return _local_dof_map(basis_b, facets_a, facets_b, a[1], b, Nq, i)
-    j = i - n_single
-    n, d = (j - 1) ÷ ND + 1, (j - 1) % ND + 1
-    return ND * (1 + size(facets_a, 1)) + j, one(eltype(Nq)), (facets_a[n, a[2]] - 1) * ND + d
+    NB = ND * num_surface_nodes(basis_b)
+    i <= NB && return _local_dof_map(basis_b, facets_a, facets_b, a[1], b, Nq, i)
+    j = i - NB
+    d = (j - 1) % ND + 1
+    node = (j - 1) ÷ ND
+    n, k = node % size(facets_a, 1) + 1, node ÷ size(facets_a, 1) + 1
+    return ND + j, one(eltype(Nq)), (facets_a[n, a[k]] - 1) * ND + d
 end
 
 @inline _num_local_dofs(basis_a::SurfaceBasis{PD}, basis_b, ::Int) where PD = _num_local_dofs(basis_a, basis_b)
-@inline _num_local_dofs(basis_a::SurfaceBasis{PD}, basis_b, ::NTuple{2, Int}) where PD =
-    _num_local_dofs(basis_a, basis_b) + (PD + 1) * num_surface_nodes(basis_a)
+@inline _num_local_dofs(basis_a::SurfaceBasis{PD, NNa}, basis_b, ::NTuple{K, Int}) where {PD, NNa, K} =
+    (PD + 1) * (num_surface_nodes(basis_b) + K * NNa)

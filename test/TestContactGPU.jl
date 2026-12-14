@@ -67,6 +67,54 @@ function test_contact_gpu(ArrayType)
     CM.update_interactions!(gc, gX, gU)
     @test Array(gc.interactions) == c.interactions
     test_gaps_gpu(ArrayType, [c], [gc], X, U, V)
+
+    # gaps blended over several facets in 3D. the order of the facets is that
+    # of the search, which is done on the host since it varies on the device.
+    # two triangles keep the device compile time down
+    X, c, _ = two_surface_problem(:tri3, :tri3, 0.02; dim = 3, n_a = 1, n_b = 2)
+    c = CM.ContactPairCache(c.side_a, c.side_b; gap_smoothing = 0.1)
+    U, V = H1Field(1.e-2 * randn(size(X))), H1Field(randn(size(X)))
+    CM.update_interactions!(c, X, U)
+    test_gaps_gpu(ArrayType, [c], [adapt(ArrayType, c)], X, U, V)
+    @test any(>(0), c.smoothing_facets[2:2:end, :])
+
+    test_mortar_gpu(ArrayType, :edge2, 2; gap_smoothing = 0.05)
+    test_mortar_gpu(ArrayType, :quad4, 3)
+end
+
+# averaged gaps, penalty energy and friction agree with those on the host
+function test_mortar_gpu(ArrayType, type, dim; kwargs...)
+    form = CM.PenaltyContact(1.e2)
+    X, c, _ = two_surface_problem(
+        type, type, 0.02; dim = dim, n_a = 3, n_b = 2, q_degree = 2, discretization = CM.Mortar(), kwargs...
+    )
+    f = CM.FrictionCache(CM.CoulombFriction(0.3, 1.e-3), c)
+    U, V = H1Field(2.e-3 * randn(size(X))), H1Field(randn(size(X)))
+    CM.update_interactions!(c, X, U)
+    # candidates from the host since their order varies on the device
+    gc, gf = adapt(ArrayType, c), adapt(ArrayType, f)
+    gX, gU, gV = adapt(ArrayType, X), adapt(ArrayType, U), adapt(ArrayType, V)
+    @test gc.multiplier_areas isa ArrayType
+    test_gaps_gpu(ArrayType, [c], [gc], X, U, V)
+
+    for (friction, cache, x, u) in ((f, c, X, U), (gf, gc, gX, gU))
+        CM.update_friction_points!(friction, cache, x, u)
+        CM.update_normal_forces!(friction, form, cache, x, u)
+    end
+    @test Array(gf.normal_forces) ≈ f.normal_forces
+    U = H1Field(U + 1.e-2 * randn(size(X)))
+    gU = adapt(ArrayType, U)
+    zero_field() = H1Field(zeros(size(X)))
+    for (term, gterm) in ((form, form), (f, gf))
+        @test CM.contact_energy(gterm, gc, gX, gU) ≈ CM.contact_energy(term, c, X, U)
+        R = CM.assemble_contact_vector!(zero_field(), term, c, X, U)
+        gR = CM.assemble_contact_vector!(adapt(ArrayType, zero_field()), gterm, gc, gX, gU)
+        @test Array(gR.data) ≈ R.data
+        Hv = CM.assemble_contact_matrix_action!(zero_field(), term, c, X, U, V)
+        gHv = CM.assemble_contact_matrix_action!(adapt(ArrayType, zero_field()), gterm, gc, gX, gU, gV)
+        @test Array(gHv.data) ≈ Hv.data
+        @test CM.contact_stiffness(gterm, gc, gX, gU) ≈ CM.contact_stiffness(term, c, X, U)
+    end
 end
 
 # gap constraints and their derivatives agree with those on the host
@@ -74,7 +122,7 @@ function test_gaps_gpu(ArrayType, caches, gcaches, X, U, V)
     zero_field() = H1Field(zeros(size(X)))
     gX, gU, gV = adapt(ArrayType, X), adapt(ArrayType, U), adapt(ArrayType, V)
     for (c, gc) in zip(caches, gcaches)
-        dims = size(c.contact_points)
+        dims = CM.gap_dims(c)
         g, gg = zeros(dims), ArrayType(zeros(dims))
         @test Array(CM.signed_gaps!(gg, gc, gX, gU, 1.)) ≈ CM.signed_gaps!(g, c, X, U, 1.)
         @test Array(CM.gap_jvp!(gg, gc, gX, gU, gV)) ≈ CM.gap_jvp!(g, c, X, U, V)

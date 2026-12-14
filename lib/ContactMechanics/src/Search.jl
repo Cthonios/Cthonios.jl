@@ -130,6 +130,7 @@ function update_interactions!(cache::ContactPairCache, X, U)
     if size(X) != size(U)
         throw(DimensionMismatch("X and U have different sizes"))
     end
+    _invalidate!(cache.projection_state)
     interactions, num_interactions = cache.interactions, cache.num_interactions
     fill!(interactions, 0)
     fill!(num_interactions, 0)

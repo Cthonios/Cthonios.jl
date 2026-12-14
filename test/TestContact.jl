@@ -84,7 +84,10 @@ end
 # surface on the bottom of an upper body (normals -y / -z), penetrating by δ
 # (negative δ separates them). The secondary surface is smaller than the
 # primary one and uses a different discretization.
-function two_surface_problem(type_a, type_b, δ; dim = 2, n_a = 4, n_b = 3, q_degree = nothing)
+function two_surface_problem(
+    type_a, type_b, δ; dim = 2, n_a = 4, n_b = 3, q_degree = nothing,
+    discretization = CM.GaussPointToSurface(), kwargs...
+)
     if dim == 2
         X_a, f_a = line_surface(type_a, 0., 2., n_a, 0.; outward = 1)
         X_b, f_b = line_surface(type_b, 0.3, 1.7, n_b, -δ; outward = -1)
@@ -97,11 +100,11 @@ function two_surface_problem(type_a, type_b, δ; dim = 2, n_a = 4, n_b = 3, q_de
     X = hcat(X_a, X_b)
     f_b = f_b .+ size(X_a, 2)
     el_a, el_b = _surface_element[type_a], _surface_element[type_b]
-    q_a = q_degree === nothing ? polynomial_degree(el_a) + 1 : q_degree
-    q_b = q_degree === nothing ? polynomial_degree(el_b) + 1 : q_degree
+    q_a = q_degree === nothing ? CM.default_q_degree(discretization, el_a) : q_degree
+    q_b = q_degree === nothing ? CM.default_q_degree(discretization, el_b) : q_degree
     side_a = CM.ContactSurface(el_a, f_a; q_degree = q_a)
     side_b = CM.ContactSurface(el_b, f_b; q_degree = q_b)
-    cache = CM.ContactPairCache(side_a, side_b)
+    cache = CM.ContactPairCache(side_a, side_b; discretization = discretization, kwargs...)
     return H1Field(X), cache, area
 end
 
@@ -133,6 +136,109 @@ end
 ###############################################################################
 # Tests
 ###############################################################################
+# averaged gaps and their derivatives with the secondary surface hanging over
+# the edge of the primary one, so that some points and multipliers are inactive
+function test_mortar_gaps(type_a, type_b, dim; gap_smoothing = 0.)
+    Random.seed!(4)
+    X, c, _ = two_surface_problem(
+        type_a, type_b, 0.02; dim = dim, n_a = 3, n_b = 3, discretization = CM.Mortar(),
+        gap_smoothing = gap_smoothing, projection_tolerance = 5.e-2
+    )
+    side_b = c.side_b
+    X[1, unique(side_b.facets)] .+= 0.93
+    U = H1Field(5.e-3 * randn(size(X)))
+    CM.update_interactions!(c, X, U)
+    n = CM.num_gaps(c)
+    @test n == (dim == 2 ? 4 : 16)
+    gaps(u, inactive = 1.) = copy(CM.signed_gaps!(zeros(n), c, X, u, inactive))
+    g = gaps(U)
+    inactive = isinf.(gaps(U, Inf))
+    @test any(inactive) && !all(inactive)
+    @test all(==(1.), g[inactive])
+    active = [p.active for p in c.contact_points]
+    @test any(any(col) && !all(col) for col in eachcol(active))
+    # partition of unity: the areas add up to the covered part of the surface
+    @test sum(c.multiplier_areas) ≈ sum(p.JxW for p in c.contact_points if p.active)
+
+    w, V = randn(n), H1Field(randn(size(X)))
+    w[inactive] .= 0.
+    λ = CM._mortar_distribution!(zeros(size(c.contact_points)), c, w)
+    @test sum(λ) ≈ sum(w)
+    force(u) = (gaps(u); vec(CM.gap_vjp!(H1Field(zeros(size(X))), c, X, u, w)))
+    h = 1.e-7
+    dir(s) = H1Field(U + s * V)
+    @test force(U) ≈ fd_gradient(u -> dot(w, gaps(u)), U; h = h) rtol = 1.e-6
+    gaps(U)
+    Jv = CM.gap_jvp!(zeros(n), c, X, U, V)
+    Hv = vec(CM.gap_hvp!(H1Field(zeros(size(X))), c, X, U, w, V))
+    J = CM.sparse(CM.gap_jacobian_coo(c, X, U)..., n, length(X))
+    H = CM.sparse(CM.gap_hessian_coo(c, X, U, w)..., length(X), length(X))
+    @test J * vec(V) ≈ Jv
+    @test H * vec(V) ≈ Hv
+    @test Jv ≈ (gaps(dir(h)) - gaps(dir(-h))) / 2h rtol = 1.e-5
+    @test Hv ≈ (force(dir(h)) - force(dir(-h))) / 2h rtol = 1.e-5
+end
+
+# reused projections give the results of a fresh cache, whatever was evaluated before
+function test_projection_reuse(; kwargs...)
+    Random.seed!(8)
+    X, c, _ = two_surface_problem(:edge2, :edge2, 0.02; n_a = 4, n_b = 3, gap_smoothing = 0.1, kwargs...)
+    form = CM.PenaltyContact(1.e2)
+    friction = CM.FrictionCache(CM.CoulombFriction(0.3, 1.e-3), c)
+    U = H1Field(5.e-3 * randn(size(X)))
+    U2 = H1Field(5.e-3 * randn(size(X)))
+    gaps(c, X, U) = CM.signed_gaps!(zeros(CM.gap_dims(c)), c, X, U, 1.)
+    function fresh(f, X, U)
+        d = CM.ContactPairCache(c.side_a, c.side_b; discretization = c.discretization, gap_smoothing = 0.1)
+        CM.update_interactions!(d, X, U)
+        return f(d, X, U)
+    end
+    energy(c, X, U) = CM.contact_energy(form, c, X, U)
+    CM.update_interactions!(c, X, U)
+    CM.update_interactions!(c, X, U)
+    g = gaps(c, X, U)
+    @test c.projection_state.kind == CM.SIGNED_GAP
+
+    # the records are not computed again in the same configuration
+    record = c.contact_points[1]
+    c.contact_points[1] = typeof(record)(record.active, record.primary_facet, record.gap + 1., record.JxW, record.ξ)
+    @test gaps(c, X, U) != g
+    CM.update_interactions!(c, X, U)
+    @test gaps(c, X, U) == g
+
+    @test energy(c, X, U) == fresh(energy, X, U)
+    @test gaps(c, X, U) == g
+    CM.update_friction_points!(friction, c, X, U)
+    @test gaps(c, X, U) == g
+    @test gaps(c, X, U2) == fresh(gaps, X, U2)
+    @test energy(c, X, U2) == fresh(energy, X, U2)
+    # fields changed in place
+    U2[2, 1] += 1.e-3
+    @test gaps(c, X, U2) == fresh(gaps, X, U2)
+    X[2, 1] += 1.e-3
+    @test gaps(c, X, U2) == fresh(gaps, X, U2)
+end
+
+function test_mortar_constructor()
+    # one multiplier per vertex whatever the quadrature, also for quadratic facets
+    for (type, dim, n) in ((:edge2, 2, 4), (:edge3, 2, 4), (:quad4, 3, 16), (:quad9, 3, 16), (:tri3, 3, 16), (:tri6, 3, 16))
+        for q in (1, 2)
+            _, c, _ = two_surface_problem(type, type, 0.; dim = dim, q_degree = q, discretization = CM.Mortar())
+            @test CM.num_gaps(c) == n
+            vertices = c.side_b.facets[axes(c.multipliers, 1), :]
+            @test length(unique(vertices)) == n
+            @test length(unique(zip(vertices, c.multipliers))) == n
+        end
+    end
+    # hat functions are nodal at the facet vertices
+    for el in (Edge{Lagrange, 1}(), Edge{Lagrange, 2}(), boundary_element(Tri{Lagrange, 1}(), 1), Quad{Lagrange, 2}(), Tri{Lagrange, 2}())
+        domain = CM.SurfaceBasis(el).domain
+        nv = CM._num_vertices(domain)
+        @test reduce(hcat, CM._vertex_hats.(Ref(domain), CM.exodus_node_coordinates(el)[1:nv])) ≈ I(nv)
+    end
+    @test_throws ArgumentError two_surface_problem(:tri3, :tri3, 0.; dim = 3, q_degree = 3, discretization = CM.Mortar())
+end
+
 function test_contact_pair_constructor()
     pair = ContactPair("cs1", "cs2")
     @test pair.side_a == "cs1"
@@ -358,6 +464,105 @@ function test_smoothed_gap_assembly()
     @test_throws ArgumentError nearest_smoothed_cache(c)
 end
 
+# assembled derivatives of the gaps blended in 3D against finite differences
+function test_patch_gap_assembly(type_a, type_b)
+    Random.seed!(4)
+    X, c, _ = two_surface_problem(type_a, type_b, 0.02; dim = 3, n_a = 3, n_b = 3, q_degree = 2)
+    smoothed(τ) = CM.ContactPairCache(c.side_a, c.side_b; gap_smoothing = τ)
+    c, sharp = smoothed(0.1), smoothed(0.)
+    gaps(u, cache = c) = vec(copy(CM.signed_gaps!(zeros(size(c.contact_points)), cache, X, u, 1.)))
+
+    # a flat surface stays as it is
+    U = H1Field(zeros(size(X)))
+    CM.update_interactions!(c, X, U)
+    @test gaps(U) ≈ fill(-0.02, length(c.contact_points)) rtol = 1.e-12
+
+    U = H1Field(1.e-2 * randn(size(X)))
+    CM.update_interactions!(c, X, U)
+    CM.update_interactions!(sharp, X, U)
+    g = gaps(U)
+    K = size(c.smoothing_facets, 1) ÷ size(c.contact_points, 1)
+    num_blended = count(>(0), reshape(c.smoothing_facets, K, :), dims = 1)
+    @test maximum(num_blended) > 2
+    @test g[vec(num_blended .== 1)] ≈ gaps(U, sharp)[vec(num_blended .== 1)] rtol = 1.e-12
+    @test !(g ≈ gaps(U, sharp))
+
+    w, V = randn(size(c.contact_points)), H1Field(randn(size(X)))
+    function force(u)
+        gaps(u)
+        return vec(CM.gap_vjp!(H1Field(zeros(size(X))), c, X, u, w))
+    end
+    h = 1.e-7
+    dir(s) = H1Field(U + s * V)
+    dg = (gaps(dir(h)) - gaps(dir(-h))) / 2h
+    df = (force(dir(h)) - force(dir(-h))) / 2h
+    f = force(U)
+    Jv = CM.gap_jvp!(zeros(size(w)), c, X, U, V)
+    Hv = vec(CM.gap_hvp!(H1Field(zeros(size(X))), c, X, U, w, V))
+    @test vec(Jv) ≈ dg rtol = 1.e-6
+    @test dot(f, vec(V)) ≈ dot(w, Jv) rtol = 1.e-10
+    @test Hv ≈ df rtol = 1.e-5
+    n = length(U)
+    function dense((Is, Js, Vs), m)
+        A = zeros(m, n)
+        foreach((i, j, v) -> A[i, j] += v, Is, Js, Vs)
+        return A
+    end
+    @test dense(CM.gap_jacobian_coo(c, X, U), length(w)) * vec(V) ≈ vec(Jv) rtol = 1.e-10
+    H = dense(CM.gap_hessian_coo(c, X, U, w), n)
+    @test H ≈ H' rtol = 1.e-10
+    @test H * vec(V) ≈ Hv rtol = 1.e-10
+end
+
+# slide a point over a bump, across edges, vertices and along the rim: the
+# gap and its gradient have no jumps, unlike without smoothing
+function test_patch_gap_continuity(type)
+    X, facets = plane_surface(type, 0., 2., 4, 0., 2., 4, 0.)
+    X[3, :] .= 0.1 .* cos.(1.3 .* X[1, :]) .* cos.(1.7 .* X[2, :])
+    n_a = size(X, 2)
+    X = H1Field(hcat(X, [0. 0. 1.e-3; 0. 1.e-3 0.; 0. 0. 0.]))
+    side_a = CM.ContactSurface(_surface_element[type], facets)
+    side_b = CM.ContactSurface(Tri{Lagrange, 1}(), reshape(n_a .+ [1, 2, 3], 3, 1); q_degree = 1)
+    # largest jump of the gap and its gradient between points 1e-6 apart
+    function jump(x0, x1, τ)
+        cache = CM.ContactPairCache(side_a, side_b; gap_smoothing = τ)
+        function evaluate(s)
+            U = H1Field(zeros(size(X)))
+            U[:, n_a + 1:end] .= x0 + s * (x1 - x0)
+            CM.update_interactions!(cache, X, U)
+            g = CM.signed_gaps!(zeros(1, 1), cache, X, U, NaN)
+            return vcat(vec(g), vec(CM.gap_vjp!(H1Field(zeros(size(X))), cache, X, U, ones(1, 1))))
+        end
+        # bisect the interval with the largest change
+        worst = 0.
+        for s in range(0., 1., length = 101)[1:end - 1]
+            lo, hi = s, s + 0.01
+            v_lo, v_hi = evaluate(lo), evaluate(hi)
+            while hi - lo > 1.e-6
+                mid = (lo + hi) / 2
+                v = evaluate(mid)
+                if norm(v - v_lo) > norm(v_hi - v)
+                    hi, v_hi = mid, v
+                else
+                    lo, v_lo = mid, v
+                end
+            end
+            worst = max(worst, norm(v_hi - v_lo))
+        end
+        return worst
+    end
+    z = 0.1 * cos(1.3) * cos(1.7)
+    paths = (
+        ([0.4, 0.3, 0.05], [1.6, 1.7, z]),    # near the vertex at (1, 1)
+        ([0.45, 0.52, 0.06], [1.6, 0.48, 0.]), # along an edge
+        ([0.3, -0.02, 0.1], [1.7, -0.02, -0.06]) # past the rim
+    )
+    for (x0, x1) in paths
+        @test jump(x0, x1, 0.1) < 1.e-4
+        @test jump(x0, x1, 0.) > 1.e-3
+    end
+end
+
 # the BVH search finds a superset of the facets whose grown bounding boxes
 # overlap and every pair it finds does overlap
 function test_search_against_brute_force(dim)
@@ -379,11 +584,11 @@ function test_search_against_brute_force(dim)
     end
 end
 
-function test_flat_penetration(type_a, type_b, dim)
+function test_flat_penetration(type_a, type_b, dim; kwargs...)
     δ = 1.e-2
     κ = 1.e3
     form = CM.PenaltyContact(κ)
-    X, cache, area = two_surface_problem(type_a, type_b, δ; dim = dim)
+    X, cache, area = two_surface_problem(type_a, type_b, δ; dim = dim, kwargs...)
     U = H1Field(zeros(size(X)))
     CM.update_interactions!(cache, X, U)
     gaps = CM.contact_gaps(cache, X, U)
@@ -401,7 +606,7 @@ function test_flat_penetration(type_a, type_b, dim)
     @test R_b[dim] ≈ -κ * δ * area rtol = 1.e-8
 
     # separated surfaces: positive gaps and no energy or force
-    X, cache, _ = two_surface_problem(type_a, type_b, -δ; dim = dim)
+    X, cache, _ = two_surface_problem(type_a, type_b, -δ; dim = dim, kwargs...)
     CM.update_interactions!(cache, X, U)
     gaps = CM.contact_gaps(cache, X, U)
     @test all(g -> isapprox(g, δ; atol = 1.e-12), gaps)
@@ -412,9 +617,9 @@ function test_flat_penetration(type_a, type_b, dim)
     @test iszero(CM.contact_stiffness(form, cache, X, U))
 end
 
-function test_derivatives(type_a, type_b, dim; form = CM.PenaltyContact(1.e2))
+function test_derivatives(type_a, type_b, dim; form = CM.PenaltyContact(1.e2), kwargs...)
     Random.seed!(42)
-    X, cache, _ = two_surface_problem(type_a, type_b, 0.02; dim = dim, n_a = 3, n_b = 2)
+    X, cache, _ = two_surface_problem(type_a, type_b, 0.02; dim = dim, n_a = 3, n_b = 2, kwargs...)
     U = H1Field(2.e-3 * randn(size(X)))
     CM.update_interactions!(cache, X, U)
     energy(u) = CM.contact_energy(form, cache, X, u)
@@ -578,10 +783,10 @@ function friction_cache(model, form, cache, X, U)
 end
 
 # rigid motions of the secondary body from a flat penetration
-function test_friction_rigid_motion(type_a, type_b, dim)
+function test_friction_rigid_motion(type_a, type_b, dim; kwargs...)
     δ, κ, μ, s_reg = 1.e-2, 1.e3, 0.3, 1.e-4
     form = CM.PenaltyContact(κ)
-    X, cache, area = two_surface_problem(type_a, type_b, δ; dim = dim)
+    X, cache, area = two_surface_problem(type_a, type_b, δ; dim = dim, kwargs...)
     U = H1Field(zeros(size(X)))
     friction = friction_cache(CM.CoulombFriction(μ, s_reg), form, cache, X, U)
     nodes_b = unique(cache.side_b.facets)
@@ -617,10 +822,10 @@ function test_friction_rigid_motion(type_a, type_b, dim)
 end
 
 # consistent derivatives for a noisy slip that sticks or slides
-function test_friction_derivatives(type_a, type_b, dim, s_reg)
+function test_friction_derivatives(type_a, type_b, dim, s_reg; kwargs...)
     Random.seed!(11)
     form = CM.PenaltyContact(1.e2)
-    X, cache, _ = two_surface_problem(type_a, type_b, 0.02; dim = dim, n_a = 3, n_b = 2)
+    X, cache, _ = two_surface_problem(type_a, type_b, 0.02; dim = dim, n_a = 3, n_b = 2, kwargs...)
     U = H1Field(2.e-3 * randn(size(X)))
     friction = friction_cache(CM.CoulombFriction(0.4, s_reg), form, cache, X, U)
     # no slip at the start of the step even though the two normals differ
@@ -776,6 +981,11 @@ end
     test_signed_gap_linearization()
     test_smoothed_gap_linearization()
     test_smoothed_gap_assembly()
+    for (a, b) in ((:quad4, :quad4), (:tri3, :quad4), (:tri6, :tri3), (:quad9, :quad4))
+        test_patch_gap_assembly(a, b)
+    end
+    test_patch_gap_continuity(:quad4)
+    test_patch_gap_continuity(:tri3)
 end
 
 @testset "Contact search" begin
@@ -840,4 +1050,31 @@ end
     test_mesh_surface_normals(Base.source_dir() * "/mesh/patch_test_mesh_quad9.g")
     test_mesh_surface_normals(Base.source_dir() * "/../examples/mechanics/cube/cube.g")
     test_two_block_mesh()
+end
+
+@testset "Projection reuse" begin
+    test_projection_reuse()
+    test_projection_reuse(; discretization = CM.Mortar())
+end
+
+@testset "Mortar" begin
+    mortar = (; discretization = CM.Mortar())
+    test_mortar_constructor()
+    for (a, b) in ((:edge2, :edge2), (:edge2, :edge3), (:edge3, :edge2))
+        test_mortar_gaps(a, b, 2)
+        test_flat_penetration(a, b, 2; mortar...)
+        test_derivatives(a, b, 2; mortar...)
+        test_friction_rigid_motion(a, b, 2; mortar...)
+        test_friction_derivatives(a, b, 2, 1.e-3; mortar...)
+    end
+    test_mortar_gaps(:edge2, :edge2, 2; gap_smoothing = 0.1)
+    test_derivatives(:edge2, :edge2, 2; form = CM.BarrierContact(1., 0.05), mortar...)
+    for (a, b) in ((:quad4, :quad4), (:quad4, :tri3), (:tri3, :quad9), (:tri6, :tri6))
+        test_mortar_gaps(a, b, 3)
+        test_flat_penetration(a, b, 3; mortar...)
+        test_derivatives(a, b, 3; mortar...)
+        test_friction_rigid_motion(a, b, 3; mortar...)
+        test_friction_derivatives(a, b, 3, 1.e-3; mortar...)
+    end
+    test_mortar_gaps(:quad4, :quad4, 3; gap_smoothing = 0.1)
 end

@@ -34,6 +34,8 @@ export initialize!
 export ContactPair
 export BarrierContact
 export CoulombFriction
+export GaussPointToSurface
+export Mortar
 export PenaltyContact
 
 # objectives

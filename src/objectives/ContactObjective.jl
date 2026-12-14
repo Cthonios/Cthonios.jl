@@ -34,31 +34,18 @@ mutable struct ContactObjective{
     C <: AbstractVector{<:ContactPairCache},
     FR <: AbstractVector{<:FrictionCache}
 } <: AbstractSolidMechanicsObjective{RT, RV, A}
-    "the assembler of the wrapped objective"
     assembler::A
-    "the wrapped bulk objective"
     objective::O
-    "contact enforcement, e.g. `PenaltyContact(κ)` or `BarrierContact(κ, δ)`"
     formulation::F
-    "one `ContactPairCache` per contact pair, all of one concrete type"
     contact_caches::C
-    "one `FrictionCache` per contact pair, or empty without friction"
     friction_caches::FR
-    "relative change of the normal forces at which friction has converged"
     friction_tolerance::RT
-    "largest number of nonlinear solves with updated normal forces in a step"
     max_friction_iterations::Int
-    "contact energy at the last call to `value`"
     contact_energy::RT
-    "friction potential of the current step at the last call to `value`"
     friction_energy::RT
-    "contact force (gradient of the contact energy) at the last call to `gradient`"
     contact_force::H1Field{RT, RV, NF}
-    "friction force (gradient of the friction potential) at the last call to `gradient`"
     friction_force::H1Field{RT, RV, NF}
-    "scratch field for Hessian vector products"
     contact_action::H1Field{RT, RV, NF}
-    "scratch field for the direction of Hessian vector products"
     direction::H1Field{RT, RV, NF}
     timer::TimerOutput
 end
@@ -69,7 +56,7 @@ Add contact between the sidesets of `contact_pairs` (in `mesh`) to the
 quasi-static `objective`. `friction` is a friction model such as
 `CoulombFriction(μ, s_reg)` for all pairs, or a vector with one model per
 pair. The remaining keywords go to
-`ContactMechanics.ContactPairCache` (e.g. `max_neighbors`,
+`ContactMechanics.ContactPairCache` (e.g. `discretization`, `max_neighbors`,
 `search_tolerance`, `projection_tolerance`, `q_degree`).
 """
 function ContactObjective(

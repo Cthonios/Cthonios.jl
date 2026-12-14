@@ -19,7 +19,7 @@ const _contact_g0 = 1.e-5
 function contact_sim_helper(
     δ, n_steps;
     shear = t -> 0., press = t -> t, friction = nothing, formulation = PenaltyContact(_contact_κ),
-    contact_pairs = [ContactPair("interface_bottom", "interface_top")]
+    contact_pairs = [ContactPair("interface_bottom", "interface_top")], settings...
 )
     mesh_file = Base.source_dir() * "/two_block_tri3_mesh.exo"
     output_file = joinpath(mktempdir(), "two_block_contact.exo")
@@ -50,7 +50,8 @@ function contact_sim_helper(
         dirichlet_bcs = dirichlet_bcs,
         contact_pairs = contact_pairs,
         contact_formulation = formulation,
-        contact_friction = friction
+        contact_friction = friction,
+        contact_settings = NamedTuple(settings)
     )
     return sim, output_file
 end
@@ -69,9 +70,9 @@ end
 # gradient, Hessian and Hessian vector product of the objective are
 # consistent with each other and with finite differences of the value in a
 # state with the top block pushed into the bottom one
-function test_contact_objective_derivatives(; friction = nothing)
+function test_contact_objective_derivatives(; friction = nothing, settings...)
     Random.seed!(7)
-    sim, _ = contact_sim_helper(0.1, 1; friction = friction)
+    sim, _ = contact_sim_helper(0.1, 1; friction = friction, settings...)
     o = Cthonios.get_objective(sim)
     u, p = Cthonios.get_unknowns_and_parameters(sim)
     @test o isa ContactObjective
@@ -128,9 +129,9 @@ function test_contact_objective_derivatives(; friction = nothing)
     @test Hv ≈ H * v rtol = 1.e-10
 end
 
-function test_contact_objective_two_blocks()
+function test_contact_objective_two_blocks(; settings...)
     δ = 0.1
-    sim, output_file = contact_sim_helper(δ, 4)
+    sim, output_file = contact_sim_helper(δ, 4; settings...)
     objective = Cthonios.get_objective(sim)
     u, p = Cthonios.get_unknowns_and_parameters(sim)
 
@@ -167,7 +168,7 @@ end
 # hertz_contact example. For a load P per unit thickness the contact
 # half-width is a = sqrt(4 P R / (π E*)) and the pressure is
 # p(x) = p0 sqrt(1 - x² / a²) with p0 = 2 P / (π a).
-function test_contact_objective_hertz()
+function test_contact_objective_hertz(; settings...)
     mesh_file = dirname(Base.source_dir()) * "/examples/mechanics/hertz_contact/hertz_cylinder.geo"
     R, E, ν, δ, n_steps = 1., 1., 0.3, 0.03, 4
     E_star = E / (2. * (1. - ν^2))
@@ -193,7 +194,8 @@ function test_contact_objective_hertz()
         Dict("block" => material, "indenter" => copy(material));
         dirichlet_bcs = dirichlet_bcs,
         contact_pairs = [ContactPair("block_top", "indenter_arc")],
-        contact_formulation = PenaltyContact(1.e3)
+        contact_formulation = PenaltyContact(1.e3),
+        contact_settings = NamedTuple(settings)
     )
     o = Cthonios.get_objective(sim)
     u, p = Cthonios.get_unknowns_and_parameters(sim)
@@ -248,12 +250,12 @@ end
 # press the top block down, then drag it sideways. With a small μ the whole
 # interface slides and the shear force on it is μ times the normal force; with
 # a large one it sticks and the blocks shear as one.
-function test_contact_objective_friction(μ, slides; formulation = PenaltyContact(_contact_κ))
+function test_contact_objective_friction(μ, slides; formulation = PenaltyContact(_contact_κ), settings...)
     δ, drag, s_reg = 0.05, 0.2, 1.e-5
     sim, _ = contact_sim_helper(
         δ, 4;
         press = t -> min(2. * t, 1.), shear = t -> drag * max(2. * t - 1., 0.),
-        friction = CoulombFriction(μ, s_reg), formulation = formulation
+        friction = CoulombFriction(μ, s_reg), formulation = formulation, settings...
     )
     o = Cthonios.get_objective(sim)
     u, p = Cthonios.get_unknowns_and_parameters(sim)
@@ -301,12 +303,16 @@ end
 
 @testset "ContactObjective" begin
     test_contact_objective_requires_formulation()
-    test_contact_objective_derivatives()
-    test_contact_objective_derivatives(; friction = CoulombFriction(0.3, 1.e-3))
     test_contact_objective_friction_per_pair()
-    test_contact_objective_friction(0.1, true)
-    test_contact_objective_friction(0.1, true; formulation = BarrierContact(1., 0.1))
-    test_contact_objective_friction(5., false)
-    test_contact_objective_two_blocks()
-    test_contact_objective_hertz()
+    for discretization in (GaussPointToSurface(), Mortar())
+        settings = (; discretization = discretization)
+        test_contact_objective_derivatives(; settings...)
+        test_contact_objective_derivatives(; friction = CoulombFriction(0.3, 1.e-3), settings...)
+        test_contact_objective_friction(0.1, true; settings...)
+        test_contact_objective_friction(0.1, true; formulation = BarrierContact(1., 0.1), settings...)
+        test_contact_objective_friction(5., false; settings...)
+        # smoothing redistributes the uniform pressure near facet edges
+        test_contact_objective_two_blocks(; gap_smoothing = 0., settings...)
+        test_contact_objective_hertz(; settings...)
+    end
 end
