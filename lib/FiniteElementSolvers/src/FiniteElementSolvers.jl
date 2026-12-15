@@ -2,6 +2,7 @@ module FiniteElementSolvers
 
 export AbstractObjective
 export AugmentedLagrangeSolver
+export BoundConstrainedSolver
 export CholeskyPreconditioner
 export EigenSolver
 export ExplicitSolver
@@ -71,6 +72,7 @@ include("Predictors.jl")
 include("NewtonSolver.jl")
 include("TrustRegionSolver.jl")
 include("AugmentedLagrange.jl")
+include("BoundConstrainedSolver.jl")
 
 # compound user facing solvers built on above
 include("EigenSolver.jl")

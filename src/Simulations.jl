@@ -57,7 +57,7 @@ function SingleDomainSimulation(
     use_inplace_methods::Bool = true
 )
     mesh = UnstructuredMesh(mesh_file)
-    assembler = setup_assembler(objective_type, mesh)
+    assembler = setup_assembler(objective_type, mesh, physics)
     objective = objective_type(assembler; objective_settings...)
     if !isempty(contact_pairs)
         if contact_formulation === nothing
