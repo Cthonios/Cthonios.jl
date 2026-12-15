@@ -1,6 +1,8 @@
 # Mode I fracture of an edge notched square in plane strain with the
 # PhaseFieldThreshold model of OptimiSM. The top edge is pulled up, the
-# bottom edge is held, and the phase is bounded below by zero.
+# bottom edge is held, and the phase is bounded irreversibly between zero
+# and one. The phase is fixed at zero on the loaded edges, where a crack
+# along the boundary would cost only half the fracture energy.
 using ConstitutiveModels
 using Cthonios
 
@@ -15,8 +17,9 @@ props = Dict(
         "density"                      => 1.,
         "Young's modulus"              => 1.,
         "Poisson's ratio"              => 0.25,
-        "critical energy release rate" => 0.005,
-        "regularization length"        => 0.02
+        "critical energy release rate" => 0.01,
+        "regularization length"        => 0.02,
+        # "residual stiffness"           => 1.e-4  # optional, zero by default
     )
 )
 
@@ -27,13 +30,15 @@ dirichlet_bcs = [
     DirichletBC("displ_x", fixed; sideset_name = "bottom"),
     DirichletBC("displ_y", fixed; sideset_name = "bottom"),
     DirichletBC("displ_x", fixed; sideset_name = "top"),
-    DirichletBC("displ_y", pulled; sideset_name = "top")
+    DirichletBC("displ_y", pulled; sideset_name = "top"),
+    DirichletBC("phase", fixed; sideset_name = "top"),
+    DirichletBC("phase", fixed; sideset_name = "bottom")
 ]
 
 sim = SingleDomainSimulation(
     QuasiStaticObjective,
     mesh_file, output_file,
-    TimeStepper(0., 1., 50), physics, props;
+    TimeStepper(0., 1., 100), physics, props;
     dirichlet_bcs = dirichlet_bcs,
     objective_settings = (; assembled_hvp = true)
 )
@@ -50,15 +55,16 @@ predictor = NoPredictor()
 nonlinear_solver = BoundConstrainedSolver(
     objective, u, p, timer;
     tol = 1.e-7,
-    use_second_order_update = false,
+    use_second_order_update = true,
     num_initial_low_order_iterations = 1,
     target_constraint_decrease_factor = 1.,
     subproblem_settings = (;
-        max_trust_iters = 250,
+        max_trust_iters = 500,
         tr_size = 0.1,
         min_tr_size = 1.e-12,
         cg_inexact_solve_ratio = 5.e-3,
         # max_cg_iters = 50,
+        # use_preconditioned_inner_product_for_cg = false,
         verbose = false
     )
 )

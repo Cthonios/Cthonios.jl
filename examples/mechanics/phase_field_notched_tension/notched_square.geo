@@ -5,7 +5,7 @@ DefineConstant[
   notch_length = 0.3,   // notch depth from the left edge
   notch_width  = 0.01,  // notch opening at the left edge
   lc_coarse    = 0.08,  // element size away from the crack path
-  lc_fine      = 0.005   // element size along the crack path
+  lc_fine      = 0.01   // element size along the crack path
 ];
 
 Point(1) = {0, 0, 0, lc_coarse};
@@ -26,9 +26,9 @@ Curve Loop(1) = {1, 2, 3, 4, 5, 6, 7};
 Plane Surface(1) = {1};
 
 // Recombine triangular elements into quadrilaterals
-Recombine Surface {1};
-Mesh.RecombinationAlgorithm = 1;
-Mesh.RecombineAll = 1;
+// Recombine Surface {1};
+// Mesh.RecombinationAlgorithm = 1;
+// Mesh.RecombineAll = 1;
 
 Field[1] = Box;
 Field[1].VIn  = lc_fine;
@@ -47,9 +47,9 @@ Physical Curve("bottom", 1)    = {1};
 Physical Curve("top", 2)       = {3};
 Physical Curve("notch", 3)     = {5, 6};
 
-Mesh.ElementOrder = 1;
+Mesh.ElementOrder = 2;
 
 // stuff for quads
-Mesh.Algorithm = 8;  // Frontal-Delaunay for quads
-Mesh.RecombinationAlgorithm = 2;
-Mesh.RecombineAll = 1;
+// Mesh.Algorithm = 8;  // Frontal-Delaunay for quads
+// Mesh.RecombinationAlgorithm = 2;
+// Mesh.RecombineAll = 1;

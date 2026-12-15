@@ -7,8 +7,8 @@ function dof_scaling end
 
 """
 $(TYPEDEF)
-Solver for minimization subject to the simple bounds ``u_i \\ge 0`` on some
-unknowns, a port of OptimiSM's `bound_constrained_solve`. The objective works
+Solver for minimization subject to simple bounds on some unknowns, such as
+``0 \\le u_i \\le 1``, a port of OptimiSM's `bound_constrained_solve`. The objective works
 in the unknowns scaled by [`dof_scaling`](@ref), typically
 ``s = \\sqrt{\\mathrm{diag}\\,H_0}`` so that the scaled Hessian has a unit
 diagonal, and implements the interface of an [`AugmentedLagrangeSolver`](@ref)
