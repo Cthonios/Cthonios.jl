@@ -33,7 +33,7 @@ FiniteElementSolvers = {path = "lib/FiniteElementSolvers"}
 
 [compat]
 Aqua = "0.8"
-ConstitutiveModels = "0.4"
+ConstitutiveModels = "0.4.6 - 4"
 ContactMechanics = "0.1"
 Distributions = "0.25"
 DocStringExtensions = "0.9"
