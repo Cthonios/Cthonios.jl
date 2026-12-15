@@ -80,6 +80,10 @@ end
   include("TestConstrainedObjective.jl")
 end
 
+@testset "Phase field" begin
+  include("TestPhaseField.jl")
+end
+
 @testset "Patch Tests" begin
   include("TestPatchTests.jl")
 end

@@ -4,12 +4,17 @@ export setup_function
 export stable_time_step
 export HeatConduction
 export LinearSolidMechanics
+export PhaseFieldSolidMechanics
 export SolidMechanics
 
 import FiniteElementContainers
 import FiniteElementContainers: AbstractPhysics,
     FunctionSpace,
     GeneralFormulation,
+    GeneralFunction,
+    PlaneStrain,
+    ScalarFunction,
+    VectorFunction,
     discrete_gradient,
     extract_stiffness,
     extract_stress,
@@ -33,6 +38,7 @@ include("Common.jl")
 # physics implementations
 include("HeatConduction.jl")
 include("LinearSolidMechanics.jl")
+include("PhaseFieldSolidMechanics.jl")
 include("SolidMechanics.jl")
 
 end # module FiniteElementPhysicsKernels

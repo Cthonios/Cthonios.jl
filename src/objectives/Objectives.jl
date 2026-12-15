@@ -30,8 +30,7 @@ function initialize_postprocessor(mesh, output_file, objective, output_settings)
         end
 
         if output_settings.displacement
-            u = VectorFunction(fspace, "displ")
-            FEC.add_function!(pp, u)
+            FEC.add_function!(pp, assembler(objective).dof.var)
         end
 
         if output_settings.temperature
@@ -94,7 +93,7 @@ function postprocess!(pp::PostProcessor, output_settings, n, objective::Abstract
         FEC.write_field(pp, n, _vector_field_names("acceleration", dim), p.field)
     end
     if output_settings.displacement
-        FEC.write_field(pp, n, _vector_field_names("displ", dim), p.field)
+        FEC.write_field(pp, n, names(assembler(objective).dof.var), p.field)
     end
     if output_settings.velocity
         FEC.write_field(pp, n, _vector_field_names("velocity", dim), p.field)
@@ -138,6 +137,19 @@ function setup_assembler(
     dof = DofManager(u)
     assembler = SparseMatrixAssembler(dof; use_inplace_methods = use_inplace_methods)
     return assembler
+end
+
+# the fields come from the physics when it is not plain solid mechanics
+setup_assembler(objective_type, mesh, physics) = setup_assembler(objective_type, mesh)
+
+function setup_assembler(
+    ::Type{<:AbstractSolidMechanicsObjective}, mesh,
+    physics::NamedTuple{K, <:Tuple{Vararg{PhaseFieldSolidMechanics}}}
+) where K
+    fspace = FunctionSpace(mesh, H1Field, Lagrange)
+    var = setup_function(fspace, first(values(physics)))
+    dof = DofManager(var)
+    return SparseMatrixAssembler(dof; use_inplace_methods = false)
 end
 
 # function _setup_solid_mechanics_assembler(
@@ -194,4 +206,5 @@ include("ImplicitDynamicsObjective.jl")
 include("QuasiStaticObjective.jl")
 include("ContactObjective.jl")
 include("ConstrainedObjective.jl")
+include("BoundConstrainedObjective.jl")
 include("ContactConstraint.jl")

@@ -17,6 +17,7 @@ export @SVector
 
 # re-exports from FiniteElementSolvers
 export AugmentedLagrangeSolver
+export BoundConstrainedSolver
 export CholeskyPreconditioner
 export EigenSolver
 export ExplicitSolver
@@ -39,6 +40,7 @@ export Mortar
 export PenaltyContact
 
 # objectives
+export BoundConstrainedObjective
 export ConstrainedObjective
 export ConstrainedPredictor
 export ContactConstraint
@@ -52,6 +54,7 @@ export RigidPlaneConstraint
 # physics
 export HeatConduction
 export LinearSolidMechanics
+export PhaseFieldSolidMechanics
 export SolidMechanics
 
 # qois
