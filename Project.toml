@@ -28,7 +28,6 @@ TimerOutputs = "a759f4b9-e2f1-59dc-863e-4aeb61b1ea8f"
 
 [sources]
 ContactMechanics = {path = "lib/ContactMechanics"}
-FiniteElementContainers = {path = "../FiniteElementContainers.jl"}
 FiniteElementPhysicsKernels = {path = "lib/FiniteElementPhysicsKernels"}
 FiniteElementSolvers = {path = "lib/FiniteElementSolvers"}
 
