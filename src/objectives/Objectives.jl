@@ -144,12 +144,13 @@ setup_assembler(objective_type, mesh, physics) = setup_assembler(objective_type,
 
 function setup_assembler(
     ::Type{<:AbstractSolidMechanicsObjective}, mesh,
-    physics::NamedTuple{K, <:Tuple{Vararg{PhaseFieldSolidMechanics}}}
+    physics::NamedTuple{K, <:Tuple{Vararg{PhaseFieldSolidMechanics}}};
+    use_inplace_methods::Bool = true
 ) where K
     fspace = FunctionSpace(mesh, H1Field, Lagrange)
     var = setup_function(fspace, first(values(physics)))
     dof = DofManager(var)
-    return SparseMatrixAssembler(dof; use_inplace_methods = false)
+    return SparseMatrixAssembler(dof; use_inplace_methods = use_inplace_methods)
 end
 
 # function _setup_solid_mechanics_assembler(

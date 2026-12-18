@@ -14,6 +14,6 @@ ConstitutiveModels = {path = "../../../ConstitutiveModels.jl"}
 
 [compat]
 ConstitutiveModels = "0.4"
-FiniteElementContainers = "0.16"
+FiniteElementContainers = "0.17"
 StaticArrays = "1"
 Tensors = "1"
