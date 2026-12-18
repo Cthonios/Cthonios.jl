@@ -115,6 +115,33 @@ function test_bound_constrained_objective_derivatives(; kwargs...)
     end
 end
 
+# the in-place kernels, the default, agree with the kernels returning element
+# quantities
+function test_phase_field_inplace_consistency(; kwargs...)
+    Random.seed!(11)
+    ux(x, t) = 0.
+    uy(x, t) = 0.1 * t * x[2]
+    sim, o, u, p, _ = phase_field_sim_helper(ux, uy, 1; kwargs...)
+    asm_ip = o.assembler
+    @test FiniteElementContainers._use_inplace_methods(asm_ip)
+    asm_op = SparseMatrixAssembler(asm_ip.dof; use_inplace_methods = false)
+    update_dofs!(asm_op, p.dirichlet_bcs, p.periodic_bcs)
+    FiniteElementContainers.update_time!(p)
+    FiniteElementContainers.update_bc_values!(p, asm_ip)
+    U = 0.05 .* rand(length(u))
+    V = randn(length(u))
+    for asm in (asm_ip, asm_op)
+        assemble_vector!(asm, FiniteElementContainers.residual!, U, p)
+        assemble_stiffness!(asm, FiniteElementContainers.stiffness!, U, p)
+        assemble_matrix_action!(asm, FiniteElementContainers.stiffness_action!, U, V, p)
+    end
+    @test maximum(abs, residual(asm_op)) > 0
+    @test residual(asm_ip) ≈ residual(asm_op)
+    @test stiffness(asm_ip) ≈ stiffness(asm_op)
+    @test asm_ip.stiffness_action_storage.data ≈ asm_op.stiffness_action_storage.data
+    @test maximum(abs, asm_op.stiffness_action_storage.data) > 0
+end
+
 # OptimiSM's test_patch_test, an affine displacement below the damage
 # threshold, so the phase stays on its bound. As there, the solve starts from
 # the affine field since the problem is not convex
@@ -286,6 +313,11 @@ function test_phase_field_plastic_damage()
 end
 
 @testset "Phase field" begin
+    test_phase_field_inplace_consistency()
+    test_phase_field_inplace_consistency(; finite_deformations = false)
+    test_phase_field_inplace_consistency(;
+        model = PhaseFieldThresholdPlastic(), extra_props = _pf_plastic_props
+    )
     test_bound_constrained_objective_derivatives()
     test_bound_constrained_objective_derivatives(; finite_deformations = false)
     test_phase_field_patch_test()
