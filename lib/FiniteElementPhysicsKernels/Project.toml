@@ -11,6 +11,6 @@ Tensors = "48a634ad-e948-5137-8d70-aa71f2a747f4"
 
 [compat]
 ConstitutiveModels = "0.4"
-FiniteElementContainers = "0.17"
+FiniteElementContainers = "0.19"
 StaticArrays = "1"
 Tensors = "1"
