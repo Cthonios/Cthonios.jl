@@ -119,19 +119,16 @@ end
 end
 
 @inline function FiniteElementContainers.mass!(
-    storage, e,
-    physics::AbstractSolidMechanics, t, dt, props_el, 
-    state_old_q, state_new_q,
-    conn, interps, x_el, u_el, u_el_old
+    M_el,
+    physics::AbstractSolidMechanics, ref_fe, X_el, t, dt, props_el, state,
+    u_el, u_el_old
 )
-    interps = map_interpolants(interps, x_el)
-    (; X_q, N, ∇N_X, JxW) = interps
-
     ρ = props_el[1]
-
-    scatter_with_values_and_values!(
-      storage, physics.formulation, e, conn, N, JxW * ρ
-    )
+    for q in 1:num_cell_quadrature_points(ref_fe)
+        interps = map_interpolants(ref_fe, X_el, q)
+        (; N, JxW) = interps
+        M_el += values_and_values_contribution(physics.formulation, N, JxW * ρ)
+    end
     return nothing
 end
 

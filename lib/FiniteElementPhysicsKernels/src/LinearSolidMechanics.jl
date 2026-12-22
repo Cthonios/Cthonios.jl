@@ -33,70 +33,76 @@ end
 end
 
 @inline function FiniteElementContainers.residual!(
-    storage, e,
-    physics::LinearSolidMechanics, t, dt, props_el, 
-    state_old_q, state_new_q,
-    conn, interps, x_el, u_el, u_el_old
-  )
-    interps = map_interpolants(interps, x_el)
-    (; X_q, N, ∇N_X, JxW) = interps
-    ∇u_q = interpolate_field_gradients(physics, interps, u_el)
-  
-    # kinematics
-    ∇u_q = modify_field_gradients(physics.formulation, ∇u_q)
-    ε_q = linear_strain(∇u_q)
+    R_el,
+    physics::LinearSolidMechanics, ref_fe, X_el, t, dt, props_el, state,
+    u_el, u_el_old
+)
+    for q in 1:num_cell_quadrature_points(ref_fe)
+        interps = map_interpolants(ref_fe, X_el, q)
+        state_old_q, state_new_q = state_variables(state, q)
+        (; ∇N_X, JxW) = interps
+        ∇u_q = interpolate_field_gradients(physics, interps, u_el)
 
-    # constitutive
-    θ = 0.0 # TODO
-    σ_q = ConstitutiveModels.cauchy_stress(
-        physics.constitutive_model, props_el, state_old_q, state_new_q, dt, ε_q, θ
-    )
-    scatter_with_gradients!(storage, physics.formulation, e, conn, ∇N_X, JxW * σ_q)
+        # kinematics
+        ∇u_q = modify_field_gradients(physics.formulation, ∇u_q)
+        ε_q = linear_strain(∇u_q)
+
+        # constitutive
+        θ = 0.0 # TODO
+        σ_q = ConstitutiveModels.cauchy_stress(
+            physics.constitutive_model, props_el, state_old_q, state_new_q, dt, ε_q, θ
+        )
+        R_el += gradients_contribution(physics.formulation, ∇N_X, JxW * σ_q)
+    end
     return nothing
 end
 
 @inline function FiniteElementContainers.stiffness!(
-    storage, e,
-    physics::LinearSolidMechanics, t, dt, props_el, 
-    state_old_q, state_new_q,
-    conn, interps, x_el, u_el, u_el_old
+    K_el,
+    physics::LinearSolidMechanics, ref_fe, X_el, t, dt, props_el, state,
+    u_el, u_el_old
 )
-    interps = map_interpolants(interps, x_el)
-    (; X_q, N, ∇N_X, JxW) = interps
-    ∇u_q = interpolate_field_gradients(physics, interps, u_el)
-  
-    # kinematics
-    ∇u_q = modify_field_gradients(physics.formulation, ∇u_q)
-    ε_q = linear_strain(∇u_q)
+    for q in 1:num_cell_quadrature_points(ref_fe)
+        interps = map_interpolants(ref_fe, X_el, q)
+        state_old_q, state_new_q = state_variables(state, q)
+        (; ∇N_X, JxW) = interps
+        ∇u_q = interpolate_field_gradients(physics, interps, u_el)
 
-    # constitutive
-    θ = 0. # TODO
-    C_q = ConstitutiveModels.spatial_tangent(
-        physics.constitutive_model, props_el, state_old_q, state_new_q, dt, ε_q, θ
-    )
-    scatter_with_gradients_and_gradients!(
-      storage, physics.formulation, e, conn, ∇N_X, JxW * C_q
-    )
+        # kinematics
+        ∇u_q = modify_field_gradients(physics.formulation, ∇u_q)
+        ε_q = linear_strain(∇u_q)
+
+        # constitutive
+        θ = 0.0 # TODO
+        C_q = ConstitutiveModels.spatial_tangent(
+            physics.constitutive_model, props_el, state_old_q, state_new_q, dt, ε_q, θ
+        )
+        K_el += gradients_and_gradients_contribution(physics.formulation, ∇N_X, JxW * C_q)
+    end
     return nothing
 end
 
 @inline function FiniteElementContainers.stiffness_action!(
-    storage, e,
-    physics::LinearSolidMechanics, t, dt, props_el, 
-    state_old_q, state_new_q,
-    conn, interps, x_el, u_el, u_el_old, v_el
-  )
-    interps = map_interpolants(interps, x_el)
-    (; ∇N_X, JxW) = interps
-    ∇u_q = interpolate_field_gradients(physics, interps, u_el)
-    ∇u_q = modify_field_gradients(physics.formulation, ∇u_q)
-    ε_q = linear_strain(∇u_q)
+    Kv_el,
+    physics::LinearSolidMechanics, ref_fe, X_el, t, dt, props_el, state,
+    u_el, u_el_old, v_el
+)
+    for q in 1:num_cell_quadrature_points(ref_fe)
+        interps = map_interpolants(ref_fe, X_el, q)
+        state_old_q, state_new_q = state_variables(state, q)
+        (; ∇N_X, JxW) = interps
+        ∇u_q = interpolate_field_gradients(physics, interps, u_el)
 
-    # constitutive
-    θ = 0. # TODO
-    C_q = ConstitutiveModels.spatial_tangent(
-        physics.constitutive_model, props_el, state_old_q, state_new_q, dt, ε_q, θ
-    )
-    scatter_with_gradients_and_gradients!(storage, physics.formulation, e, conn, ∇N_X, JxW * C_q, v_el)
+        # kinematics
+        ∇u_q = modify_field_gradients(physics.formulation, ∇u_q)
+        ε_q = linear_strain(∇u_q)
+
+        # constitutive
+        θ = 0.0 # TODO
+        C_q = ConstitutiveModels.spatial_tangent(
+            physics.constitutive_model, props_el, state_old_q, state_new_q, dt, ε_q, θ
+        )
+        Kv_el += gradients_and_gradients_contribution(physics.formulation, ∇N_X, JxW * C_q) * v_el
+    end
     return nothing
 end

@@ -4,8 +4,8 @@
 Displacement coupled to a phase field for fracture, with the fields
 ``(u_x, u_y, d)`` at each node, for a constitutive model with the
 `ConstitutiveModels.AbstractPhaseFieldModel` interface. Only plane strain
-is implemented. The kernels return element quantities, so its assembler
-needs `use_inplace_methods = false`.
+is implemented. Both the in-place kernels, the default, and the kernels
+returning element quantities, for `use_inplace_methods = false`, are defined.
 """
 struct PhaseFieldSolidMechanics{NF, NP, NS, Form, Model} <: AbstractSolidMechanics{NF, NP, NS, Form, Model}
     formulation::Form
@@ -111,6 +111,86 @@ end
         end
     end
     return JxW * SMatrix{NDPE, NDPE, T, NDPE * NDPE}(vals)
+end
+
+# the displacement takes dofs 1 and 2 and the phase field dof 3 of each node
+@inline _phase_field_formulation(::PhaseFieldSolidMechanics{3, NP, NS, <:PlaneStrain}) where {NP, NS} =
+    PlaneStrain{3}()
+
+# r_(a,i) = P_iJ ∂N_a/∂X_J,  r_(a,d) = f N_a + q_J ∂N_a/∂X_J
+@inline function FiniteElementContainers.residual!(
+    R_el::ElementVector,
+    physics::PhaseFieldSolidMechanics{3}, ref_fe, X_el, t, dt, props_el, state,
+    u_el, u_el_old
+)
+    form = _phase_field_formulation(physics)
+    for q in 1:num_cell_quadrature_points(ref_fe)
+        interps = map_interpolants(ref_fe, X_el, q)
+        state_old_q, state_new_q = state_variables(state, q)
+        (; N, ∇N_X, JxW) = interps
+        ∇u_q, d_q, ∇d_q = _phase_field_kinematics(physics, interps, u_el)
+        θ = 0.0 # TODO
+        P_q, f_q, q_q = ConstitutiveModels.phase_field_gradients(
+            physics.constitutive_model, props_el, state_old_q, state_new_q, dt, ∇u_q, θ, d_q, ∇d_q
+        )
+        R_el += gradients_contribution(form, ∇N_X, JxW * P_q)
+        R_el += values_contribution(form, N, JxW * f_q; dof_start = 3)
+        R_el += gradients_contribution(form, ∇N_X, JxW * q_q; dof_start = 3)
+    end
+    return nothing
+end
+
+# second variation of ψ in (∇u, d, ∇d), block by block
+@inline function FiniteElementContainers.stiffness!(
+    K_el::ElementMatrix,
+    physics::PhaseFieldSolidMechanics{3}, ref_fe, X_el, t, dt, props_el, state,
+    u_el, u_el_old
+)
+    form = _phase_field_formulation(physics)
+    for q in 1:num_cell_quadrature_points(ref_fe)
+        interps = map_interpolants(ref_fe, X_el, q)
+        state_old_q, state_new_q = state_variables(state, q)
+        (; N, ∇N_X, JxW) = interps
+        ∇u_q, d_q, ∇d_q = _phase_field_kinematics(physics, interps, u_el)
+        θ = 0.0 # TODO
+        A, B, c, h, G = ConstitutiveModels.phase_field_hessians(
+            physics.constitutive_model, props_el, state_old_q, state_new_q, dt, ∇u_q, θ, d_q, ∇d_q
+        )
+        K_el += gradients_and_gradients_contribution(form, ∇N_X, JxW * A)
+        K_el += gradients_and_values_contribution(form, ∇N_X, N, JxW * B; col_dof_start = 3)
+        K_el += values_and_gradients_contribution(form, N, ∇N_X, JxW * B; row_dof_start = 3)
+        K_el += values_and_values_contribution(form, N, JxW * c; row_dof_start = 3, col_dof_start = 3)
+        K_el += gradients_and_values_contribution(form, ∇N_X, N, JxW * h; row_dof_start = 3, col_dof_start = 3)
+        K_el += values_and_gradients_contribution(form, N, ∇N_X, JxW * h; row_dof_start = 3, col_dof_start = 3)
+        K_el += gradients_and_gradients_contribution(form, ∇N_X, JxW * G; row_dof_start = 3, col_dof_start = 3)
+    end
+    return nothing
+end
+
+@inline function FiniteElementContainers.stiffness_action!(
+    Kv_el::ElementVector,
+    physics::PhaseFieldSolidMechanics{3}, ref_fe, X_el, t, dt, props_el, state,
+    u_el, u_el_old, v_el
+)
+    form = _phase_field_formulation(physics)
+    for q in 1:num_cell_quadrature_points(ref_fe)
+        interps = map_interpolants(ref_fe, X_el, q)
+        state_old_q, state_new_q = state_variables(state, q)
+        (; N, ∇N_X, JxW) = interps
+        ∇u_q, d_q, ∇d_q = _phase_field_kinematics(physics, interps, u_el)
+        θ = 0.0 # TODO
+        A, B, c, h, G = ConstitutiveModels.phase_field_hessians(
+            physics.constitutive_model, props_el, state_old_q, state_new_q, dt, ∇u_q, θ, d_q, ∇d_q
+        )
+        Kv_el += gradients_and_gradients_contribution(form, ∇N_X, JxW * A) * v_el
+        Kv_el += gradients_and_values_contribution(form, ∇N_X, N, JxW * B; col_dof_start = 3) * v_el
+        Kv_el += values_and_gradients_contribution(form, N, ∇N_X, JxW * B; row_dof_start = 3) * v_el
+        Kv_el += values_and_values_contribution(form, N, JxW * c; row_dof_start = 3, col_dof_start = 3) * v_el
+        Kv_el += gradients_and_values_contribution(form, ∇N_X, N, JxW * h; row_dof_start = 3, col_dof_start = 3) * v_el
+        Kv_el += values_and_gradients_contribution(form, N, ∇N_X, JxW * h; row_dof_start = 3, col_dof_start = 3) * v_el
+        Kv_el += gradients_and_gradients_contribution(form, ∇N_X, JxW * G; row_dof_start = 3, col_dof_start = 3) * v_el
+    end
+    return nothing
 end
 
 # assemblers without in-place methods call the kernels named by the in-place
