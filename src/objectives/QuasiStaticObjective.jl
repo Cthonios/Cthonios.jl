@@ -135,6 +135,10 @@ function FES.value(o::QuasiStaticObjective, U, p)
     return o.external_energy + o.internal_energy
 end
 
+"""
+$(TYPEDSIGNATURES)
+Advance time by one step, apply the boundary conditions and solve for `u`.
+"""
 function step!(solver, o::QuasiStaticObjective, u, p; verbose = true)
     FEC.update_time!(p)
     FEC.update_bc_values!(p, o.assembler)

@@ -5,15 +5,15 @@ functions:
   func_x:
     type: scalar expression
     expression: "-8000.0 * y * z"
-    variables: [x, y, z, t]
+    variables: [x, y, z]
   func_y:
     type: scalar expression
     expression: "8000.0 * x * z"
-    variables: [x, y, z, t]
+    variables: [x, y, z]
   func_z:
     type: scalar expression
     expression: "0.0"
-    variables: [x, y, z, t]
+    variables: [x, y, z]
 
 materials:
   rubber:
@@ -47,7 +47,7 @@ physics:
 
 time:
   start time: 0.0
-  end time: 4.0
+  end time: 0.001
   number of time steps: 11
 
 # linear solvers:

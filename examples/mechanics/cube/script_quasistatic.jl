@@ -11,11 +11,12 @@ times = TimeStepper(0., 1., 11)
 # Physics
 physics = (;
     cube = SolidMechanics(
-        ThreeDimensional(), NeoHookean()
+        ThreeDimensional(), Hyperelastic(NeoHookean())
     )
 )
-props = (;
-    cube = Dict{String, Any}(
+props = Dict(
+    "cube" => Dict{String, Any}(
+        "density"         => 1.,
         "Young's modulus" => 1.,
         "Poisson's ratio" => 0.45
     )
@@ -34,11 +35,17 @@ dirichlet_bcs = [
 
 # Simulation
 sim = SingleDomainSimulation(
+    QuasiStaticObjective,
     mesh_file, output_file, 
     times, physics, props;
     dirichlet_bcs=dirichlet_bcs
 )
-objective = QuasiStaticObjective()
-objective_cache, U, p = Cthonios.setup_caches(objective, sim)
-solver = TrustRegionSolver(objective_cache, p; use_warm_start=true)
-Cthonios.run!(solver, objective_cache, U, p, sim) # eventually remove sim from call
+objective = Cthonios.get_objective(sim)
+u, p = Cthonios.get_unknowns_and_parameters(sim)
+
+solver = ImplicitSolver(
+    TrustRegionSolver(objective, u, p),
+    CholeskyPreconditioner(objective, u, p),
+    TangentPredictor(objective, u, p)
+)
+Cthonios.run!(solver, objective, u, p, sim.mesh, output_file)

@@ -7,16 +7,16 @@ mesh_file = Base.source_dir() * "/sphere.g"
 output_file = splitext(mesh_file)[1] * "-output.exo"
 
 # Times
-times = TimeStepper(0., 2., 251)
+times = TimeStepper(0., 1., 125)
 
 # Physics
 physics = (;
-    cube = SolidMechanics(
-        ThreeDimensional(), NeoHookean()
+    sphere = SolidMechanics(
+        ThreeDimensional(), Hyperelastic(NeoHookean())
     )
 )
-props = (;
-    cube = Dict{String, Any}(
+props = Dict(
+    "sphere" => Dict{String, Any}(
         "density"         => 1.e3,
         "Young's modulus" => 1.e4,
         "Poisson's ratio" => 0.33
@@ -37,17 +37,20 @@ vel_ics = InitialCondition[
 
 # Simulation
 sim = SingleDomainSimulation(
-    Cthonios.ImplicitDynamicsObjective,
+    ImplicitDynamicsObjective,
     mesh_file, output_file, 
     times, physics, props
 )
+objective = Cthonios.get_objective(sim)
+u, p = Cthonios.get_unknowns_and_parameters(sim)
+vel_ics = InitialConditions(sim.mesh, Cthonios.assembler(objective).dof, vel_ics)
 
-# small hack we should remove
-mesh = UnstructuredMesh(mesh_file)
-vel_ics = InitialConditions(mesh, sim.objective.assembler.dof, vel_ics)
-# small hack above we should removes
-
-Cthonios.initialize!(sim; vel_ics = vel_ics)
-solver = Cthonios.NewtonSolver(sim.objective, sim.p)
-# solver = Cthonios.TrustRegionSolver(objective_cache, p; use_predictor = true)
-Cthonios.run!(sim, solver; output_exodus_every = 10)
+solver = ImplicitSolver(
+    TrustRegionSolver(objective, u, p),
+    CholeskyPreconditioner(objective, u, p),
+    NoPredictor(objective, u, p)
+)
+Cthonios.run!(
+    solver, objective, u, p, sim.mesh, output_file;
+    initialize_settings = (; vel_ics = vel_ics)
+)

@@ -3,12 +3,34 @@
 # for inequality constraints c(u) ≥ 0, with value, gradient, hvp and
 # hessian taken at the multipliers and penalties it stores. W depends on the
 # multipliers with friction. multiplier_jvp is ∂(∇ᵤf)/∂λ times a vector.
+"""
+Multipliers ``\\lambda`` stored by a constrained objective.
+"""
 function lagrange_multipliers end
+"""
+Penalties ``\\kappa`` stored by a constrained objective.
+"""
 function penalty_parameters end
+"""
+Initial penalties ``\\kappa_0``, which scale the constraints in the NCP error.
+"""
 function ncp_scaling end
+"""
+Constraints ``c(u)``, called as `constraint_values(objective, u, p)`.
+"""
 function constraint_values end
+"""
+Product ``J v`` with ``J = \\partial c / \\partial u``, called as `constraint_jvp(objective, u, v, p)`.
+"""
 function constraint_jvp end
+"""
+Product ``J^T w``, called as `constraint_vjp(objective, u, w, p)`.
+"""
 function constraint_vjp end
+"""
+Derivative of the gradient in the multipliers times a vector, called as
+`multiplier_jvp(objective, u, v, p)`.
+"""
 function multiplier_jvp end
 
 """

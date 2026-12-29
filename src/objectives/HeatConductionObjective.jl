@@ -1,3 +1,8 @@
+"""
+$(TYPEDEF)
+Transient heat conduction.
+$(TYPEDFIELDS)
+"""
 struct HeatConductionObjective{RT, RV, A} <: AbstractObjective{RT, RV, A}
     assembler::A
     timer::TimerOutput

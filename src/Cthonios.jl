@@ -16,6 +16,7 @@ export stiffness
 export @SVector
 
 # re-exports from FiniteElementSolvers
+export AMGPreconditioner
 export AugmentedLagrangeSolver
 export BoundConstrainedSolver
 export CholeskyPreconditioner

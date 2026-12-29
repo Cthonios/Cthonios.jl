@@ -20,14 +20,27 @@ end
 
 abstract type AbstractSimulation end
 
+"""
+$(TYPEDSIGNATURES)
+Objective of `sim`.
+"""
 function get_objective(sim::AbstractSimulation)
     return sim.objective
 end
 
+"""
+$(TYPEDSIGNATURES)
+Unknowns and parameters of `sim`.
+"""
 function get_unknowns_and_parameters(sim::AbstractSimulation)
     return sim.u, sim.p
 end
 
+"""
+$(TYPEDEF)
+A mesh with its physics, loads and objective.
+$(TYPEDFIELDS)
+"""
 struct SingleDomainSimulation{O, U, P, M} <: AbstractSimulation
     objective::O
     u::U
@@ -37,6 +50,13 @@ struct SingleDomainSimulation{O, U, P, M} <: AbstractSimulation
     output_file::String
 end
 
+"""
+$(TYPEDSIGNATURES)
+Set up the problem `objective_type`, e.g. `QuasiStaticObjective`. `physics` and
+`properties` have one entry per element block, keyed by its name. Contact needs both
+`contact_pairs` and a `contact_formulation`. `contact_settings` go to
+[`ContactObjective`](@ref) and `objective_settings` to `objective_type`.
+"""
 function SingleDomainSimulation(
     objective_type,
     mesh_file::String,

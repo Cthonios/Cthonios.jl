@@ -12,11 +12,11 @@ times = TimeStepper(0., 1., 11)
 # Physics
 physics = (;
     cube = SolidMechanics(
-        ThreeDimensional(), NeoHookean()
+        ThreeDimensional(), Hyperelastic(NeoHookean())
     )
 )
-props = (;
-    cube = Dict{String, Any}(
+props = Dict(
+    "cube" => Dict{String, Any}(
         "density"         => 1.,
         "Young's modulus" => 1.,
         "Poisson's ratio" => 0.45
@@ -27,23 +27,21 @@ props = (;
 func(_) = 1.0
 
 vel_ics = InitialCondition[
-    InitialCondition("displ_z", func, "cube")
+    InitialCondition("displ_z", func; block_name = "cube")
 ]
 
 # Simulation
 sim = SingleDomainSimulation(
+    ExplicitDynamicsObjective,
     mesh_file, output_file, 
     times, physics, props
 )
+objective = Cthonios.get_objective(sim)
+u, p = Cthonios.get_unknowns_and_parameters(sim)
+vel_ics = InitialConditions(sim.mesh, Cthonios.assembler(objective).dof, vel_ics)
 
-objective = Cthonios.ExplicitDynamicsObjective(; use_inplace_methods = true)
-objective_cache, U, p = Cthonios.setup_caches(objective, sim, 0.1; use_inplace_methods = true)
-
-# small hack we should remove
-mesh = UnstructuredMesh(mesh_file)
-vel_ics = InitialConditions(mesh, objective_cache.assembler.dof, vel_ics)
-# small hack above we should removes
-
-Cthonios.initialize!(objective_cache, U, p; vel_ics = vel_ics)
-solver = Cthonios.ExplicitSolver(objective_cache, p)
-Cthonios.run!(solver, objective_cache, U, p, sim)
+solver = ExplicitSolver(objective, u, p)
+Cthonios.run!(
+    solver, objective, u, p, sim.mesh, output_file;
+    initialize_settings = (; CFL = 0.1, vel_ics = vel_ics)
+)

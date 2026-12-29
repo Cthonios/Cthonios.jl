@@ -1,3 +1,8 @@
+"""
+    LinearSolidMechanics(formulation, model)
+
+Small strain solid mechanics with the model `LinearElastic()`.
+"""
 struct LinearSolidMechanics{NF, NP, NS, Form, Model} <: AbstractSolidMechanics{NF, NP, NS, Form, Model}
     formulation::Form
     constitutive_model::Model

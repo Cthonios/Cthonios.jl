@@ -11,12 +11,12 @@ times = TimeStepper(0., 1.e-5, 101)
 
 # Physics
 physics = (;
-    clamped = SolidMechanics(
+    clamped = LinearSolidMechanics(
         ThreeDimensional(), LinearElastic()
     )
 )
-props = (;
-    clamped = Dict{String, Any}(
+props = Dict(
+    "clamped" => Dict{String, Any}(
         "density"         => 1000.0,
         "Young's modulus" => 1.0e+9,
         "Poisson's ratio" => 0.0
@@ -29,7 +29,7 @@ s = 0.02
 func_1(x) = a * exp(-x[3] * x[3] / s / s / 2)
 
 displ_ics = InitialCondition[
-    InitialCondition("displ_z", "clamped", func_1)
+    InitialCondition("displ_z", func_1; block_name = "clamped")
 ]
 
 # Boundary Conditions
@@ -47,21 +47,17 @@ dirichlet_bcs = DirichletBC[
 
 # Simulation setup
 sim = SingleDomainSimulation(
+    ExplicitDynamicsObjective,
     mesh_file, output_file,
     times, physics, props;
     dirichlet_bcs=dirichlet_bcs
 )
-objective = Cthonios.ExplicitDynamicsObjective()
-objective_cache, U, p = Cthonios.setup_caches(objective, sim, 0.2)
+objective = Cthonios.get_objective(sim)
+u, p = Cthonios.get_unknowns_and_parameters(sim)
+displ_ics = InitialConditions(sim.mesh, Cthonios.assembler(objective).dof, displ_ics)
 
-# small hack we should remove
-mesh = UnstructuredMesh(mesh_file)
-displ_ics = InitialConditions(mesh, objective_cache.assembler.dof, displ_ics)
-# small hack above we should removes
-
-Cthonios.initialize!(objective_cache, U, p; displ_ics = displ_ics)
-solver = Cthonios.ExplicitSolver(objective_cache, p)
+solver = ExplicitSolver(objective, u, p)
 Cthonios.run!(
-    solver, objective_cache, U, p, sim;
-    output_exodus_every = 1
+    solver, objective, u, p, sim.mesh, output_file;
+    initialize_settings = (; CFL = 0.2, displ_ics = displ_ics)
 )

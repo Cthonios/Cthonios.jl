@@ -1,5 +1,11 @@
 # currently uses central difference method
 
+"""
+$(TYPEDEF)
+Central difference dynamics with a diagonal mass matrix. `initialize!` requires a `CFL`
+number and accepts `displ_ics` and `vel_ics`.
+$(TYPEDFIELDS)
+"""
 mutable struct ExplicitDynamicsObjective{RT, RV, A} <: AbstractSolidMechanicsObjective{RT, RV, A}
     assembler::A
     #
@@ -64,6 +70,7 @@ function FES.initialize!(
         @assert false
     end
     o.CFL = CFL
+    _resize_unknowns!(u, o.v, o.a, o.R_eff, o.lumped_mass, o.value_scratch)
 
     # fill!(p.times.time_current, zero(eltype(p.times.time_current)))
     p.times.time_current = zero(p.times.time_current)
@@ -71,11 +78,13 @@ function FES.initialize!(
     p.times.Δt = Δt
 
     # setup lumped mass once
-    # FEC.assemble_diagonal!(assembler(o), mass, u, p)
-    # o.lumped_mass .= FEC.diagonal(assembler(o))
-    FEC.assemble_mass!(assembler(o), mass!, u, p)
-    M = FEC.mass(assembler(o))
-    o.lumped_mass .= map(i -> M[i, i], axes(M, 1))
+    FEC.assemble_lumped_mass!(assembler(o), FEC.lumped_mass, u, p)
+    o.lumped_mass .= FEC.lumped_mass(assembler(o))
+    if any(<=(0), o.lumped_mass)
+        throw(ArgumentError(
+            "The lumped mass is not positive. Explicit dynamics needs linear elements and a positive density"
+        ))
+    end
 
     # apply initial conditions 
     # TODO make this better in FEC
@@ -163,7 +172,7 @@ function FES.value(o::ExplicitDynamicsObjective, u, p)
     o.external_energy = zero(o.external_energy)
     FEC.assemble_scalar!(assembler(o), energy, u, p)
     o.internal_energy = sum(assembler(o).scalar_quadrature_storage)
-    map!((m, v) -> m * v * v, o.value_scratch, o.lumped_mass, o.v)
+    map!((m, v) -> 0.5 * m * v * v, o.value_scratch, o.lumped_mass, o.v)
     o.kinetic_energy = reduce(+, o.value_scratch)
     return o.external_energy + o.internal_energy + o.kinetic_energy
 end
@@ -182,7 +191,7 @@ function _compute_stable_dt(asm, p, CFL)
         U_zeros, p
     )
     stable_dt = reduce(min, stable_dts)
-    return stable_dt
+    return CFL * stable_dt
 end
 
 function _step_log(o::ExplicitDynamicsObjective, p)

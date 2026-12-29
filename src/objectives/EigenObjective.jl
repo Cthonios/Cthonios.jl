@@ -1,3 +1,9 @@
+"""
+$(TYPEDEF)
+Natural frequencies and modes about the current state. Solved with an `EigenSolver`,
+after which `eigen_vals` holds ``1 / \\omega^2``.
+$(TYPEDFIELDS)
+"""
 mutable struct EigenObjective{RT, RV, RM <: AbstractMatrix{RT}, A} <: AbstractSolidMechanicsObjective{RT, RV, A}
     assembler::A
     eigen_vals::RV

@@ -7,9 +7,6 @@ using TOML
 
 settings = ArgParseSettings()
 @add_arg_table! settings begin
-  "--build-app"
-    help = "Build an app in build-dir"
-    action = :store_true
   "--build-dir"
     help = "Directory to build sysimage and executables"
     arg_type = String
@@ -22,9 +19,6 @@ settings = ArgParseSettings()
     action = :store_true
   "--include-all-extensions"
     help = "Build all available extensions"
-    action = :store_true
-  "--incremental"
-    help = "Use an incremental sysimage"
     action = :store_true
 end
 
@@ -90,26 +84,5 @@ if settings["build-sysimage"]
     deps, sysimage_path="cthonios_sysimage.so"; 
     cpu_target="generic",
     include_transitive_dependencies=true
-  )
-end
-
-if settings["build-app"]
-  @info "Building app"
-  if settings["incremental"]
-    @info "Using incremental sysimage"
-    
-    incremental = true
-  else
-    incremental = false
-  end
-  create_app(
-    "./", settings["build-dir"],
-    executables=executables=["cthonios" => "cthonios_main"],
-    force=true;
-    cpu_target="generic",
-    # base_sysimage="cthonios_sysimage.so"
-    include_lazy_artifacts=true,
-    incremental=incremental,
-    # precompile_execution_file="$(dirname(@__FILE__))/precompile.jl"
   )
 end

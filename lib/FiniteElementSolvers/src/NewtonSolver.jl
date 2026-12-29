@@ -5,6 +5,11 @@ Base.@kwdef struct NewtonSolverSettings
     verbose::Bool = true
 end
 
+"""
+$(TYPEDEF)
+Newton's method with conjugate gradients and no line search.
+$(TYPEDFIELDS)
+"""
 struct NewtonSolver{L}
     linear_solver::L
     settings::NewtonSolverSettings

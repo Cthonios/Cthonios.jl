@@ -1,3 +1,9 @@
+"""
+$(TYPEDEF)
+Newmark dynamics with the parameters ``\\beta`` and ``\\gamma``. `initialize!` accepts
+`displ_ics` and `vel_ics`.
+$(TYPEDFIELDS)
+"""
 mutable struct ImplicitDynamicsObjective{RT, RV, A} <: AbstractSolidMechanicsObjective{RT, RV, A}
     assembler::A
     #
@@ -70,6 +76,10 @@ function FES.initialize!(
     vel_ics = nothing
 )
     p.times.time_current = zero(p.times.time_current)
+    _resize_unknowns!(
+        u, o.v, o.a, o.u_prev, o.v_prev, o.a_prev, o.u_pred, o.du,
+        o.R_eff, o.F_int_n, o.hvp_scratch
+    )
 
     # apply initial conditions 
     # TODO make this better in FEC
@@ -123,6 +133,8 @@ function step!(solver, o::ImplicitDynamicsObjective, u, p; verbose = true)
 
     # update some values
     value(o, u, p)
+    FEC.assemble_matrix_free_action!(assembler(o), mass_action, u, o.v, p)
+    o.kinetic_energy = 0.5 * dot(o.v, FEC.hvp(assembler(o), o.v))
 
     _step_end_banner(o, p; verbose = verbose)
     return nothing
@@ -165,7 +177,7 @@ function FES.hvp(o::ImplicitDynamicsObjective, u, v, p)
     Δt = FEC.time_step(p)
     c_M = one(Δt) / (o.β * Δt * Δt)
 
-    FEC.assemble_matrix_free_action!(assembler(o), stiffness_action, u, v, p)
+    FEC.assemble_matrix_free_action!(assembler(o), FEC.stiffness_action, u, v, p)
     Kv = FEC.hvp(assembler(o), v)
 
     o.hvp_scratch .= Kv
@@ -192,9 +204,8 @@ function FES.value(o::ImplicitDynamicsObjective, u, p)
     Δt = FEC.time_step(p)
     c_M = one(Δt) / (o.β * Δt * Δt)
 
-    o.kinetic_energy = 0.5 * c_M * dot(o.du, Mdu)
-
-    return o.external_energy + o.internal_energy + o.kinetic_energy
+    # potential of the inertia in the minimization, not the kinetic energy
+    return o.external_energy + o.internal_energy + 0.5 * c_M * dot(o.du, Mdu)
 end
 
 # TODO change name to _external_and_internal_force

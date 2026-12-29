@@ -1,74 +1,58 @@
 using ConstitutiveModels
 using Cthonios
-# using Enzyme
-using Exodus
 using FiniteElementContainers
-using LinearAlgebra
-using StaticArrays
-using TimerOutputs
 
 # file management
-mesh_file = Base.source_dir() * "/hole_array.exo"
-timer = TimerOutput()
+mesh_file = Base.source_dir() * "/mesh/hole_array.exo"
+output_file = splitext(mesh_file)[1] * "-output.exo"
+eigen_output_file = splitext(mesh_file)[1] * "-eigen-output.exo"
 
-# global setup
-times = ConstantTimeStepper(0.0, 1.0, 1. / 40)
-n_dofs = 2
+# Times
+times = TimeStepper(0., 1., 40)
 
-# functions
-func_1(x, t) = -5. * t#(0., -5. * t)
+# Physics
+physics = (;
+    Block1 = SolidMechanics(
+        PlaneStrain(), Hyperelastic(NeoHookean())
+    )
+)
+props = Dict(
+    "Block1" => Dict{String, Any}(
+        "density"       => 1.,
+        "bulk modulus"  => 0.833,
+        "shear modulus" => 1.
+    )
+)
+
+# Boundary Conditions
+func_1(x, t) = -5. * t
 func_2(x, t) = 0.0
-func_3(x, t) = @SVector [0., -0.0125 * t]
 
-# bcs
-disp_bcs = [
-  DirichletBC("yminus_nodeset", [1, 2], func_2)
-  DirichletBC("yplus_nodeset", [1], func_2)
-  DirichletBC("yplus_nodeset", [2], func_1)
-]
-traction_bcs = [
-  # NeumannBC("yplus_sideset", func_3)
+dirichlet_bcs = [
+    DirichletBC("displ_x", func_2; sideset_name = "yminus_sideset"),
+    DirichletBC("displ_y", func_2; sideset_name = "yminus_sideset"),
+    DirichletBC("displ_x", func_2; sideset_name = "yplus_sideset"),
+    DirichletBC("displ_y", func_1; sideset_name = "yplus_sideset")
 ]
 
-# pre-loading
-# sections
-sections = Section[
-  Section(
-    "Block1", 2,
-    SolidMechanics(NeoHookean(), PlaneStrain()),
-    MaterialProperties(
-      "bulk modulus" => 0.833,
-      "shear modulus" => 1.0
-    )
-  )
-]
-domain = Domain(mesh_file, sections, disp_bcs, traction_bcs, 2)
-pp = ExodusPostProcessor(mesh_file, "output.e", ["displ_x", "displ_y"])
-objective = Objective(domain, Cthonios.energy, Cthonios.gradient, Cthonios.hessian, timer)
-p = ObjectiveParameters(objective, times)
-solver = TrustRegionSolver(objective, p, timer; use_warm_start=false, preconditioner=CholeskyPreconditioner)
-problem = QuasiStaticProblem(objective, solver, pp, timer)
-Uu = Cthonios.create_unknowns(solver)
-Cthonios.solve!(problem, Uu, p)
+# Preload
+sim = SingleDomainSimulation(
+    QuasiStaticObjective,
+    mesh_file, output_file,
+    times, physics, props;
+    dirichlet_bcs=dirichlet_bcs
+)
+objective = Cthonios.get_objective(sim)
+u, p = Cthonios.get_unknowns_and_parameters(sim)
 
-# eigen solution
+solver = ImplicitSolver(
+    TrustRegionSolver(objective, u, p),
+    CholeskyPreconditioner(objective, u, p),
+    TangentPredictor(objective, u, p)
+)
+Cthonios.run!(solver, objective, u, p, sim.mesh, output_file)
 
-sections = Section[
-  Section(
-    "Block1", 2,
-    SolidDynamics(NeoHookean(), PlaneStrain()),
-    MaterialProperties(
-      "bulk modulus" => 0.833,
-      "shear modulus" => 1.0
-    )
-  )
-]
-domain = Domain(mesh_file, sections, disp_bcs, traction_bcs, 2)
-pp = ExodusPostProcessor(mesh_file, "eigen_output.e", ["displ_x", "displ_y"])
-objective = Objective(domain, Cthonios.energy, Cthonios.gradient, Cthonios.hessian, timer)
-p = ObjectiveParameters(objective, p.t)
-# solver = TrustRegionSolver(objective, p, timer; use_warm_start=false, preconditioner=CholeskyPreconditioner)
-solver = EigenSolver(objective, p, timer, 10)
-problem = EigenProblem(objective, solver, pp, timer)
-# Uu = Cthonios.create_unknowns(solver)
-Cthonios.solve!(problem, Uu, p)
+# Frequencies about the loaded state
+objective = EigenObjective(Cthonios.assembler(objective))
+solver = EigenSolver(objective, u, p, 10)
+Cthonios.run!(solver, objective, u, p, sim.mesh, eigen_output_file)

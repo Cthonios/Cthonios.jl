@@ -7,16 +7,16 @@ mesh_file = Base.source_dir() * "/torsion.g"
 output_file = splitext(mesh_file)[1] * "-output.exo"
 
 # Times
-times = TimeStepper(0., 4., 11)
+times = TimeStepper(0., 1.e-3, 11)
 
 # Physics
 physics = (;
-    cube = SolidMechanics(
-        ThreeDimensional(), NeoHookean()
+    torsion = SolidMechanics(
+        ThreeDimensional(), Hyperelastic(NeoHookean())
     )
 )
-props = (;
-    cube = Dict{String, Any}(
+props = Dict(
+    "torsion" => Dict{String, Any}(
         "density"         => 1.e3,
         "Young's modulus" => 1.e9,
         "Poisson's ratio" => 0.25
@@ -37,19 +37,16 @@ vel_ics = InitialCondition[
 
 # Simulation
 sim = SingleDomainSimulation(
-    x -> Cthonios.ExplicitDynamicsObjective(x, 0.1),
+    ExplicitDynamicsObjective,
     mesh_file, output_file, 
     times, physics, props
 )
+objective = Cthonios.get_objective(sim)
+u, p = Cthonios.get_unknowns_and_parameters(sim)
+vel_ics = InitialConditions(sim.mesh, Cthonios.assembler(objective).dof, vel_ics)
 
-# small hack we should remove
-mesh = UnstructuredMesh(mesh_file)
-vel_ics = InitialConditions(mesh, sim.objective.assembler.dof, vel_ics)
-# small hack above we should removes
-
-Cthonios.initialize!(sim; vel_ics = vel_ics)
-
-# @assert false
-solver = Cthonios.ExplicitSolver(sim.objective, sim.p)
-# Cthonios.run!(solver, objective, U, p, sim; output_exodus_every = 1000)
-Cthonios.run!(sim, solver; output_exodus_every = 1000)
+solver = ExplicitSolver(objective, u, p)
+Cthonios.run!(
+    solver, objective, u, p, sim.mesh, output_file;
+    initialize_settings = (; CFL = 0.1, vel_ics = vel_ics)
+)

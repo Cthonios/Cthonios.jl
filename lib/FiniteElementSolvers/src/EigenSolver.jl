@@ -3,6 +3,11 @@ Base.@kwdef struct EigenSolverSettings
     max_iters::Int = 1000
 end
 
+"""
+$(TYPEDEF)
+Lowest natural frequencies of an eigen objective with Arpack.
+$(TYPEDFIELDS)
+"""
 struct EigenSolver
     settings::EigenSolverSettings
     timer::TimerOutput

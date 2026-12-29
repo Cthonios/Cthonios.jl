@@ -82,7 +82,6 @@ function setup_function(fspace::FunctionSpace, ::AbstractSolidMechanics)
     return VectorFunction(fspace, "displ")
 end
 
-# TODO fix this so its not hardcoded to 3D!
 @inline function FiniteElementContainers.mass(
     physics::AbstractSolidMechanics,
     interps, x_el,
@@ -91,31 +90,38 @@ end
     state_old_q, state_new_q,
     props_el,
 )
-    cell = map_interpolants(interps, x_el)
-    (; N, JxW) = cell
-
-    # Build element mass matrix in interleaved DOF ordering:
-    #   M_el[3*(n-1)+d, 3*(m-1)+d'] = δ(d,d') * N[n] * N[m]
-    # i.e. kron(N*N', I_3).  The FEC assembly infrastructure expects
-    # rows/cols in the same interleaved order as discrete_gradient, so
-    # "N_vec * N_vec'" with a block-ordered N_vec would be wrong.
-    N_nodes = size(N, 1)
-    NDOF    = 3 * N_nodes
-    tup = zeros(SVector{NDOF * NDOF, eltype(N)})
-    for n in 1:N_nodes
-        for m in 1:N_nodes
-            Nnm = N[n] * N[m]
-            for d in 1:3
-                r = 3 * (n - 1) + d
-                c = 3 * (m - 1) + d
-                linear_idx = r + NDOF * (c - 1)   # column-major flat index
-                tup = setindex(tup, Nnm, linear_idx)
-            end
-        end
-    end
+    (; N, JxW) = map_interpolants(interps, x_el)
     ρ = props_el[1]
-    M_el = SMatrix{NDOF, NDOF, eltype(N), NDOF * NDOF}(tup.data)
-    return JxW * ρ * M_el
+    N_vec = _field_interpolation(physics, N)
+    return JxW * ρ * N_vec * N_vec'
+end
+
+# N ⊗ I, dofs are ordered node by node
+@inline function _field_interpolation(
+    ::AbstractSolidMechanics{NF}, N::SVector{NN, T}
+) where {NF, NN, T}
+    return SMatrix{NF * NN, NF, T, NF * NF * NN}(
+        ntuple(Val(NF * NF * NN)) do i
+            row, d = mod1(i, NF * NN), fld1(i, NF * NN)
+            mod1(row, NF) == d ? N[fld1(row, NF)] : zero(T)
+        end
+    )
+end
+
+"""
+Kernel of `FiniteElementContainers.assemble_lumped_mass!`, the row sums of `mass`.
+"""
+@inline function FiniteElementContainers.lumped_mass(
+    physics::AbstractSolidMechanics{NF},
+    interps, x_el,
+    t, dt,
+    u_el, u_el_old,
+    state_old_q, state_new_q,
+    props_el,
+) where NF
+    (; N, JxW) = map_interpolants(interps, x_el)
+    ρ = props_el[1]
+    return JxW * ρ * _field_interpolation(physics, N) * ones(SVector{NF, eltype(N)})
 end
 
 @inline function FiniteElementContainers.mass!(
@@ -132,7 +138,6 @@ end
     return nothing
 end
 
-# TODO fix this so its not hardcoded to 3D!
 @inline function FiniteElementContainers.mass_action(
     physics::AbstractSolidMechanics,
     interps, x_el,
@@ -141,31 +146,19 @@ end
     state_old_q, state_new_q,
     props_el,
 )
-    cell = map_interpolants(interps, x_el)
-    (; N, JxW) = cell
+    (; N, JxW) = map_interpolants(interps, x_el)
     ρ = props_el[1]
-    # Correct M·v in interleaved DOF ordering:
-    #   (M·v)[3*(n-1)+d] = N[n] * Σ_m N[m] * v_el[3*(m-1)+d]
-    # i.e. per-direction dot products, NOT a single dot over all DOFs.
-    N_nodes = size(N, 1)
-    s1 = sum(N[m] * v_el[3 * (m - 1) + 1] for m in 1:N_nodes)
-    s2 = sum(N[m] * v_el[3 * (m - 1) + 2] for m in 1:N_nodes)
-    s3 = sum(N[m] * v_el[3 * (m - 1) + 3] for m in 1:N_nodes)
-    tup = zeros(SVector{3 * N_nodes, eltype(v_el)})
-    for n in 1:N_nodes
-        k = 3 * (n - 1)
-        tup = setindex(tup, N[n] * s1, k + 1)
-        tup = setindex(tup, N[n] * s2, k + 2)
-        tup = setindex(tup, N[n] * s3, k + 3)
-    end
-    return JxW * ρ * tup
+    N_vec = _field_interpolation(physics, N)
+    return JxW * ρ * N_vec * (N_vec' * v_el)
 end
 
 function setup_function(fspace::FunctionSpace, physics::AbstractPhysics)
     @assert false "setup_function needs to be implemented for $(typeof(physcs)). This method should return the functions necessary for this physics"
 end
 
-# TODO don't hardcode CFL!
+"""
+Time a pressure wave needs to cross the element. Multiply it by a CFL number.
+"""
 @inline function stable_time_step(
     physics::AbstractSolidMechanics, interps, x_el, t, dt, u_el, u_el_old, state_old_q, state_new_q, props_el
 )   
@@ -176,7 +169,5 @@ end
     ρ = props_el[1]
     M = p_wave_modulus(physics.constitutive_model, props_el)
     c_p = sqrt(M / ρ)
-    CFL = 0.1
-    stable_dt = CFL * l / c_p
-    return stable_dt
+    return l / c_p
 end

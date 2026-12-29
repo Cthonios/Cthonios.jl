@@ -46,7 +46,28 @@ function test_explicit_dynamics()
     vel_ics = InitialConditions(mesh, sim.objective.assembler.dof, vel_ics)
     # small hack above we should removes
 
+    # rigid translation
+    Cthonios.initialize!(objective, u, p; CFL = 0.1)
+    Δt = p.times.Δt
+    FiniteElementContainers.assemble_mass!(
+        objective.assembler, FiniteElementContainers.mass!, u, p
+    )
+    m = sum(FiniteElementContainers.mass(objective.assembler)) / 3
+    @test sum(objective.lumped_mass) / 3 ≈ m
+    objective.v .= 2.
+    Cthonios.FES.value(objective, u, p)
+    @test objective.kinetic_energy ≈ 0.5 * m * 3 * 2.0^2
+    Cthonios.initialize!(objective, u, p; CFL = 0.2)
+    @test p.times.Δt ≈ 2 * Δt
+    fill!(objective.v, 0.)
+
     solver = FES.ExplicitSolver(objective, u, p)
+    v_0 = create_unknowns(objective)
+    V_0 = create_field(objective)
+    FiniteElementContainers.update_ic_values!(vel_ics, p.coords)
+    FiniteElementContainers.update_field_ics!(V_0, vel_ics)
+    FiniteElementContainers.extract_field_unknowns!(v_0, objective.assembler.dof, V_0)
+
     Cthonios.run!(
         solver, objective, u, p, mesh, "test-explicit.exo";
         initialize_settings = (; 
@@ -54,6 +75,10 @@ function test_explicit_dynamics()
             vel_ics = vel_ics
         )
     )
+
+    # no external forces
+    energy_0 = 0.5 * dot(objective.lumped_mass, v_0 .^ 2)
+    @test objective.kinetic_energy + objective.internal_energy ≈ energy_0 rtol = 1.e-2
 end
 
 test_explicit_dynamics()
