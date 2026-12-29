@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="referrer" content="no-referrer"/><title>Phase field fracture · Cthonios.jl</title><meta name="title" content="Phase field fracture · Cthonios.jl"/><meta property="og:title" content="Phase field fracture · Cthonios.jl"/><meta property="twitter:title" content="Phase field fracture · Cthonios.jl"/><meta name="description" content="Documentation for Cthonios.jl."/><meta property="og:description" content="Documentation for Cthonios.jl."/><meta property="twitter:description" content="Documentation for Cthonios.jl."/><meta property="og:url" content="https://cthonios.github.io/Cthonios.jl/generated/phase_field_fracture/"/><meta property="twitter:url" content="https://cthonios.github.io/Cthonios.jl/generated/phase_field_fracture/"/><link rel="canonical" href="https://cthonios.github.io/Cthonios.jl/generated/phase_field_fracture/"/><script data-outdated-warner src="../../assets/warner.js"></script><link href="https://cdnjs.cloudflare.com/ajax/libs/lato-font/3.0.0/css/lato-font.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/juliamono/0.63.2/juliamono.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/fontawesome.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/solid.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.2/css/brands.min.css" rel="stylesheet" type="text/css"/><link href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.8/katex.min.css" rel="stylesheet" type="text/css"/><script>documenterBaseURL="../.."</script><script src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.6/require.min.js" data-main="../../assets/documenter.js"></script><script src="../../search_index.js"></script><script src="../../siteinfo.js"></script><script src="../../../versions.js"></script><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-mocha.css" data-theme-name="catppuccin-mocha"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-macchiato.css" data-theme-name="catppuccin-macchiato"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-frappe.css" data-theme-name="catppuccin-frappe"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/catppuccin-latte.css" data-theme-name="catppuccin-latte"/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-dark.css" data-theme-name="documenter-dark" data-theme-primary-dark/><link class="docs-theme-link" rel="stylesheet" type="text/css" href="../../assets/themes/documenter-light.css" data-theme-name="documenter-light" data-theme-primary/><script src="../../assets/themeswap.js"></script></head><body><div id="documenter"><nav class="docs-sidebar"><div class="docs-package-name"><span class="docs-autofit"><a href="../../">Cthonios.jl</a></span></div><button class="docs-search-query input is-rounded is-small is-clickable my-2 mx-auto py-1 px-2" id="documenter-search-query">Search docs (Ctrl + /)</button><ul class="docs-menu"><li><a class="tocitem" href="../../">Home</a></li><li><a class="tocitem" href="../../getting_started/">Getting started</a></li><li><span class="tocitem">Examples</span><ul><li><a class="tocitem" href="../hole_array/">Hole array</a></li><li><a class="tocitem" href="../column_buckle/">Column buckling</a></li><li><a class="tocitem" href="../self_contact_frame/">Self-contact</a></li><li class="is-active"><a class="tocitem" href>Phase field fracture</a><ul class="internal"><li><a class="tocitem" href="#Mesh"><span>Mesh</span></a></li><li><a class="tocitem" href="#Physics"><span>Physics</span></a></li><li><a class="tocitem" href="#Bounds-and-irreversibility"><span>Bounds and irreversibility</span></a></li><li><a class="tocitem" href="#Solve"><span>Solve</span></a></li><li><a class="tocitem" href="#Results"><span>Results</span></a></li><li><a class="tocitem" href="#Things-to-try"><span>Things to try</span></a></li></ul></li></ul></li><li><span class="tocitem">Theory</span><ul><li><a class="tocitem" href="../../theory/minimization/">Mechanics as minimization</a></li><li><a class="tocitem" href="../../theory/contact/">Contact</a></li><li><a class="tocitem" href="../../theory/phase_field/">Phase field fracture</a></li><li><a class="tocitem" href="../../theory/dynamics/">Dynamics and vibrations</a></li></ul></li><li><span class="tocitem">Manual</span><ul><li><a class="tocitem" href="../../manual/simulations/">Simulations</a></li><li><a class="tocitem" href="../../manual/objectives/">Objectives</a></li><li><a class="tocitem" href="../../manual/solvers/">Solvers</a></li><li><a class="tocitem" href="../../manual/contact/">Contact</a></li></ul></li><li><span class="tocitem">API reference</span><ul><li><a class="tocitem" href="../../api/cthonios/">Cthonios</a></li><li><a class="tocitem" href="../../api/solvers/">Solvers</a></li><li><a class="tocitem" href="../../api/physics/">Physics</a></li><li><a class="tocitem" href="../../api/contact/">Contact</a></li></ul></li></ul><div class="docs-version-selector field has-addons"><div class="control"><span class="docs-label button is-static is-size-7">Version</span></div><div class="docs-selector control is-expanded"><div class="select is-fullwidth is-size-7"><select id="documenter-version-selector"></select></div></div></div></nav><div class="docs-main"><header class="docs-navbar"><a class="docs-sidebar-button docs-navbar-link fa-solid fa-bars is-hidden-desktop" id="documenter-sidebar-button" href="#"></a><nav class="breadcrumb"><ul class="is-hidden-mobile"><li><a class="is-disabled">Examples</a></li><li class="is-active"><a href>Phase field fracture</a></li></ul><ul class="is-hidden-tablet"><li class="is-active"><a href>Phase field fracture</a></li></ul></nav><div class="docs-right"><a class="docs-navbar-link" href="https://github.com/Cthonios/Cthonios.jl" title="View the repository on GitHub"><span class="docs-icon fa-brands"></span><span class="docs-label is-hidden-touch">GitHub</span></a><a class="docs-navbar-link" href="https://github.com/Cthonios/Cthonios.jl/blob/main/docs/examples/phase_field_fracture.jl" title="Edit source on GitHub"><span class="docs-icon fa-solid"></span></a><a class="docs-settings-button docs-navbar-link fa-solid fa-gear" id="documenter-settings-button" href="#" title="Settings"></a><a class="docs-article-toggle-button fa-solid fa-chevron-up" id="documenter-article-toggle-button" href="javascript:;" title="Collapse all docstrings"></a></div></header><article class="content" id="documenter-page"><h1 id="Phase-field-fracture"><a class="docs-heading-anchor" href="#Phase-field-fracture">Phase field fracture</a><a id="Phase-field-fracture-1"></a><a class="docs-heading-anchor-permalink" href="#Phase-field-fracture" title="Permalink"></a></h1><p>A square plate with an edge notch is pried open. A crack starts at the notch and grows across the plate. It is not tracked as a surface but represented by a phase field <span>$d$</span>, from 0 in intact to 1 in broken material, that is solved for along with the displacement.</p><p><img src="../phase_field_fracture.gif" alt="Phase field of the cracking plate"/></p><h2 id="Mesh"><a class="docs-heading-anchor" href="#Mesh">Mesh</a><a id="Mesh-1"></a><a class="docs-heading-anchor-permalink" href="#Mesh" title="Permalink"></a></h2><p>The band over which the crack is smeared scales with the regularization length <span>$\ell$</span>, and the elements along the crack path have to resolve it. To keep this page quick to build, the mesh is coarser and <span>$\ell$</span> larger than in <code>examples/mechanics/phase_field_notched_tension</code>. The parameters of its geometry file are declared with <code>DefineConstant</code>, so a short file that sets one and includes the original overrides it.</p><pre><code class="language-julia hljs">using ConstitutiveModels
+using Cthonios
+using Logging
+
+geometry = joinpath(pkgdir(Cthonios), &quot;examples&quot;, &quot;mechanics&quot;, &quot;phase_field_notched_tension&quot;, &quot;notched_square.geo&quot;)
+output_dir = mktempdir()
+mesh_file = joinpath(output_dir, &quot;notched_square.geo&quot;)
+output_file = joinpath(output_dir, &quot;notched_square.exo&quot;)
+
+write(mesh_file, &quot;&quot;&quot;
+    lc_fine = 0.02;
+    Include &quot;$(escape_string(geometry))&quot;;
+    &quot;&quot;&quot;)</code></pre><h2 id="Physics"><a class="docs-heading-anchor" href="#Physics">Physics</a><a id="Physics-1"></a><a class="docs-heading-anchor-permalink" href="#Physics" title="Permalink"></a></h2><p><code>PhaseFieldThreshold</code> stays linear in the logarithmic strain up to a damage threshold. Its energy is documented in <a href="https://cthonios.github.io/ConstitutiveModels.jl/dev/models/phase_field/">ConstitutiveModels.jl</a> and the coupled problem in <a href="../../theory/phase_field/">Phase field fracture</a>.</p><pre><code class="language-julia hljs">physics = (;
+    block_1 = PhaseFieldSolidMechanics(PlaneStrain(), PhaseFieldThreshold())
+)
+props = Dict(
+    &quot;block_1&quot; =&gt; Dict{String, Any}(
+        &quot;density&quot;                      =&gt; 1.,
+        &quot;Young&#39;s modulus&quot;              =&gt; 1.,
+        &quot;Poisson&#39;s ratio&quot;              =&gt; 0.25,
+        &quot;critical energy release rate&quot; =&gt; 0.01,
+        &quot;regularization length&quot;        =&gt; 0.03
+    )
+)</code></pre><p>The phase is a third field with its own boundary conditions. It is held at zero on the loaded edges, where a crack along the boundary would cost only half the energy of one in the interior.</p><p>The opening tapers from <span>$\delta$</span> at the notched side to zero at the other. The crack then releases less energy the longer it gets, so it grows steadily. Under a uniform opening, as in the original example, it crosses the whole plate in one step.</p><pre><code class="language-julia hljs">n_steps = 30
+δ = 0.3
+fixed(x, t) = 0.
+pulled(x, t) = δ * t * (1. - x[1])
+
+dirichlet_bcs = [
+    DirichletBC(&quot;displ_x&quot;, fixed; sideset_name = &quot;bottom&quot;),
+    DirichletBC(&quot;displ_y&quot;, fixed; sideset_name = &quot;bottom&quot;),
+    DirichletBC(&quot;displ_x&quot;, fixed; sideset_name = &quot;top&quot;),
+    DirichletBC(&quot;displ_y&quot;, pulled; sideset_name = &quot;top&quot;),
+    DirichletBC(&quot;phase&quot;, fixed; sideset_name = &quot;top&quot;),
+    DirichletBC(&quot;phase&quot;, fixed; sideset_name = &quot;bottom&quot;)
+]
+
+sim = SingleDomainSimulation(
+    QuasiStaticObjective,
+    mesh_file, output_file,
+    TimeStepper(0., 1., n_steps), physics, props;
+    dirichlet_bcs = dirichlet_bcs,
+    objective_settings = (; assembled_hvp = true)
+)
+u, p = Cthonios.get_unknowns_and_parameters(sim)
+length(u) # number of unknowns</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">9177</code></pre><h2 id="Bounds-and-irreversibility"><a class="docs-heading-anchor" href="#Bounds-and-irreversibility">Bounds and irreversibility</a><a id="Bounds-and-irreversibility-1"></a><a class="docs-heading-anchor-permalink" href="#Bounds-and-irreversibility" title="Permalink"></a></h2><p>The phase has to stay between 0 and 1, and a crack must not heal. Wrapping the objective in a <a href="../../api/cthonios/#Cthonios.BoundConstrainedObjective"><code>BoundConstrainedObjective</code></a> adds both conditions: the lower bound of each step is the phase at the end of the previous one.</p><pre><code class="language-julia hljs">mechanics = Cthonios.get_objective(sim)
+objective = BoundConstrainedObjective(mechanics, u, p; field_name = &quot;phase&quot;)</code></pre><p>The matching solver enforces the bounds with an augmented Lagrangian, each iteration of which is a trust region solve. A small initial trust region keeps the solution from jumping between the many local minima of this nonconvex energy.</p><pre><code class="language-julia hljs">timer = TimerOutput()
+preconditioner = CholeskyPreconditioner(objective, u, p, timer)
+nonlinear_solver = BoundConstrainedSolver(
+    objective, u, p, timer;
+    tol = 1.e-5,
+    use_second_order_update = false,
+    target_constraint_decrease_factor = 1.,
+    verbose = false,
+    subproblem_settings = (;
+        max_trust_iters = 500,
+        tr_size = 0.1,
+        min_tr_size = 1.e-12,
+        cg_inexact_solve_ratio = 5.e-3,
+        verbose = false
+    )
+)
+solver = ImplicitSolver(nonlinear_solver, preconditioner, NoPredictor(); timer = timer)</code></pre><h2 id="Solve"><a class="docs-heading-anchor" href="#Solve">Solve</a><a id="Solve-1"></a><a class="docs-heading-anchor-permalink" href="#Solve" title="Permalink"></a></h2><pre><code class="language-julia hljs">top = unique(sim.mesh.sideset_nodes[&quot;top&quot;])
+fields = [Matrix(p.field)]
+load = [0.]
+
+with_logger(NullLogger()) do
+    initialize!(objective, u, p)
+    for _ in 1:n_steps
+        Cthonios.step!(solver, objective, u, p; verbose = false)
+        push!(fields, Matrix(p.field))
+        push!(load, sum(mechanics.internal_force[2, top]))
+    end
+end</code></pre><h2 id="Results"><a class="docs-heading-anchor" href="#Results">Results</a><a id="Results-1"></a><a class="docs-heading-anchor-permalink" href="#Results" title="Permalink"></a></h2><pre><code class="language-julia hljs">include(joinpath(pkgdir(Cthonios), &quot;docs&quot;, &quot;plotting.jl&quot;))
+
+phase = [U[3, :] for U in fields]
+animate(
+    &quot;phase_field_fracture.gif&quot;, sim.mesh, fields, phase;
+    label = &quot;Phase d&quot;, colorrange = (0., 1.), hide_above = 0.8
+)</code></pre><p>Elements where the phase exceeds 0.8 have lost at least 96 % of their stiffness. They are not drawn, so that the crack opens up.</p><p>The load rises almost linearly until the crack starts, then falls as the crack grows.</p><pre><code class="language-julia hljs">plot_curve(
+    range(0., δ; length = n_steps + 1), load;
+    xlabel = &quot;Largest opening δ t&quot;, ylabel = &quot;Load&quot;
+)</code></pre><img src="5a001e50.png" alt="Example block output" width="640" height="360"/><h2 id="Things-to-try"><a class="docs-heading-anchor" href="#Things-to-try">Things to try</a><a id="Things-to-try-1"></a><a class="docs-heading-anchor-permalink" href="#Things-to-try" title="Permalink"></a></h2><ul><li>Set <code>lc_fine = 0.01</code>, a regularization length of <code>0.02</code> and the solver settings of the original example for a sharper crack.</li><li><code>PhaseFieldThresholdPlastic</code> adds plasticity for ductile fracture, see <code>examples/mechanics/phase_field_plastic_notched_tension</code>.</li></ul></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../self_contact_frame/">« Self-contact</a><a class="docs-footer-nextpage" href="../../theory/minimization/">Mechanics as minimization »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Tuesday 29 December 2026 16:58">Tuesday 29 December 2026</span>. Using Julia version 1.13.6.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
