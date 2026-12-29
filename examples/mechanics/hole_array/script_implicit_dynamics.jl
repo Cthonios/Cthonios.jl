@@ -3,7 +3,8 @@ using Cthonios
 using FiniteElementContainers
 
 # Mesh
-mesh_file = Base.source_dir() * "/hole_array.exo"
+mesh_file = Base.source_dir() * "/mesh/hole_array.exo"
+output_file = splitext(mesh_file)[1] * "-output.exo"
 
 # Times
 times = TimeStepper(0., 1., 100)
@@ -11,44 +12,41 @@ times = TimeStepper(0., 1., 100)
 # Physics
 physics = (;
     Block1 = SolidMechanics(
-        PlaneStrain(), NeoHookean()
-        # PlaneStrain(), LinearElastic()
+        PlaneStrain(), Hyperelastic(NeoHookean())
     )
 )
-props = (;
-    Block1 = Dict{String, Any}(
+props = Dict(
+    "Block1" => Dict{String, Any}(
+        "density"         => 1.,
         "Young's modulus" => 1.,
         "Poisson's ratio" => 0.3
     )
 )
-props = Cthonios.create_properties(physics, props)
 
 # Boundary Conditions
-func_1(x, t) = -1. * t#(0., -5. * t)
+func_1(x, t) = -1. * t
 func_2(x, t) = 0.0
-func_3(x, t) = @SVector [0., -0.025 * t]
 
 dirichlet_bcs = DirichletBC[
-    DirichletBC("displ_x", "yminus_sideset", func_2),
-    DirichletBC("displ_y", "yminus_sideset", func_2),
-    DirichletBC("displ_x", "yplus_sideset", func_2),
-    DirichletBC("displ_y", "yplus_sideset", func_1)
+    DirichletBC("displ_x", func_2; sideset_name = "yminus_sideset"),
+    DirichletBC("displ_y", func_2; sideset_name = "yminus_sideset"),
+    DirichletBC("displ_x", func_2; sideset_name = "yplus_sideset"),
+    DirichletBC("displ_y", func_1; sideset_name = "yplus_sideset")
 ]
 
-# Simulation setup
-objective = QuadratureLevelObjective(energy, residual, stiffness)
+# Simulation
 sim = SingleDomainSimulation(
-    mesh_file, times, physics, props;
+    ImplicitDynamicsObjective,
+    mesh_file, output_file,
+    times, physics, props;
     dirichlet_bcs=dirichlet_bcs
 )
-objective_cache  = Cthonios.ImplicitDynamicsObjectiveCache(sim)
-solver = Cthonios.NewtonSolver(objective_cache)
+objective = Cthonios.get_objective(sim)
+u, p = Cthonios.get_unknowns_and_parameters(sim)
 
-# fill!(objective_cache.solution_rate, 10.)
-# fill!(objective_cache.solution_rate_old, 10.)
-
-# set initial conditions
-mesh = UnstructuredMesh(mesh_file)
-pp = PostProcessor(mesh, "output.e", objective_cache.assembler.dof.var)
-
-Cthonios.run!(solver, pp)
+solver = ImplicitSolver(
+    TrustRegionSolver(objective, u, p),
+    CholeskyPreconditioner(objective, u, p),
+    NoPredictor(objective, u, p)
+)
+Cthonios.run!(solver, objective, u, p, sim.mesh, output_file)

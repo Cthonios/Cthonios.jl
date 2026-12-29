@@ -14,28 +14,112 @@ end
 LinearAlgebra.ldiv!(y, P::AbstractPreconditioner, x) = ldiv!(y, P.preconditioner, x)
 timer(P::T) where T <: AbstractPreconditioner = P.timer
 
-# mutable struct AMGPreconditioner{P} <: AbstractPreconditioner
-#   preconditioner::P
-#   timer::TimerOutput
-# end
+"""
+$(TYPEDEF)
+Smoothed aggregation multigrid with the rigid body modes as near null space.
+$(TYPEDFIELDS)
+"""
+mutable struct AMGPreconditioner{P, M, B, S} <: AbstractPreconditioner
+  preconditioner::P
+  matrix::M
+  near_null_space::B
+  settings::S
+  timer::TimerOutput
+end
 
-# function AMGPreconditioner(obj::AbstractObjective, u, p, timer = TimerOutput())
-#   H = hessian(obj, u, p)
-#   ml = ruge_stuben(H)
-#   return AMGPreconditioner(aspreconditioner(ml), timer)
-# end
+"""
+$(TYPEDSIGNATURES)
+`settings` go to `AlgebraicMultigrid.smoothed_aggregation`.
+"""
+function AMGPreconditioner(obj::AbstractObjective, u, p, timer = TimerOutput(); settings...)
+  @timeit timer "AMGPreconditioner - setup" begin
+    H = hessian(obj, u, p)
+    B = _near_null_space(assembler(obj), p)
+    M, ml = _multigrid(H, B, settings)
+  end
+  return AMGPreconditioner(AMG.aspreconditioner(ml), M, B, settings, timer)
+end
 
-# function LinearAlgebra.ldiv!(y, P::AMGPreconditioner, x)
-#   ldiv!(y, P.preconditioner, x)
-#   return nothing
-# end
+LinearAlgebra.mul!(y, P::AMGPreconditioner, v) = mul!(y, P.matrix, v)
 
-# function update_preconditioner!(P::AMGPreconditioner, obj, u, p; verbose = false)
-#   H = hessian(obj, u, p)
-#   ml = ruge_stuben(H)
-#   P.preconditioner = aspreconditioner(ml)
-#   return nothing
-# end
+function update_preconditioner!(P::AMGPreconditioner, objective, u, p; verbose = false)
+  H = @timeit timer(P) "Preconditioner - hessian" hessian(objective, u, p)
+  P.near_null_space = _near_null_space(assembler(objective), p)
+  return update_preconditioner!(P, H; verbose = verbose)
+end
+
+"""
+$(TYPEDSIGNATURES)
+Build the multigrid levels of ``H``, shifted like in [`CholeskyPreconditioner`](@ref)
+when a level shows that it is not positive definite.
+"""
+function update_preconditioner!(P::AMGPreconditioner, H::AbstractMatrix; verbose = false)
+  @timeit timer(P) "AMGPreconditioner - update_preconditioner!" begin
+    P.matrix, ml = _multigrid(H, P.near_null_space, P.settings; verbose = verbose)
+    P.preconditioner = AMG.aspreconditioner(ml)
+  end
+  return nothing
+end
+
+"""
+$(TYPEDSIGNATURES)
+Near null space of the stiffness of `asm`, one row per unknown and one column per mode.
+The tangent of an unstressed body vanishes for rigid motions about its current
+configuration, so the rotations are those of the deformed mesh. Fields other than the
+displacement, and problems without one, contribute constants.
+"""
+function _near_null_space(asm, p)
+  dof = asm.dof
+  X = p.coords
+  ND, NN = size(X)
+  NF = size(p.field, 1)
+  if NF >= ND
+    U = NF == ND ? p.field : H1Field(p.field[1:ND, :])
+    modes = FEC.rigid_body_modes(FEC.function_space(dof), U)
+    n_displ, n_modes = ND, size(modes, 1)
+  else
+    n_displ, n_modes = 0, 0
+  end
+
+  B = zeros(eltype(X), NF, NN, n_modes + NF - n_displ)
+  if n_displ > 0
+    B[1:ND, :, 1:n_modes] .= reshape(transpose(modes), ND, NN, n_modes)
+  end
+  for f in n_displ + 1:NF
+    B[f, :, n_modes + f - n_displ] .= one(eltype(B))
+  end
+  B = reshape(B, NF * NN, :)
+
+  if FEC._is_condensed(dof)
+    B[dof.dirichlet_dofs, :] .= zero(eltype(B))
+    return B
+  end
+  return B[dof.unknown_dofs, :]
+end
+
+function _multigrid(H, B, settings; verbose = false)
+  # H may be assembler storage, which the levels would share
+  H = copy(H)
+  D = Diagonal(abs.(diag(H)))
+  for attempt in 0:9
+    if verbose
+      @info "Updating preconditioner, attempt = $attempt"
+    end
+    M = attempt == 0 ? H : H + 10.0^(attempt - 5) * D
+    # aggregates with fewer dofs than modes leave empty rows on the coarse levels
+    ml = AMG.smoothed_aggregation(M; B = B, coarse_solver = AMG.Pinv, settings...)
+    _is_positive_semidefinite(ml) && return M, ml
+    @info "Preconditioner is not positive definite. Attempting again"
+  end
+  error("Could not make a positive definite multigrid preconditioner")
+end
+
+# necessary conditions, since every level is a Galerkin projection of the first
+function _is_positive_semidefinite(ml)
+  all(level -> all(>=(0), diag(level.A)), ml.levels) || return false
+  λ = eigvals!(Symmetric(Matrix(ml.final_A)))
+  return first(λ) >= -sqrt(eps(eltype(λ))) * last(λ)
+end
 
 """
 $(TYPEDEF)
@@ -108,17 +192,23 @@ end
 _same_sparsity(A, B) =
   size(A) == size(B) && A.colptr == B.colptr && A.rowval == B.rowval
 
+"""
+$(TYPEDEF)
+Inverse of the absolute value of the Hessian diagonal.
+$(TYPEDFIELDS)
+"""
 struct JacobiPreconditioner{P} <: AbstractPreconditioner
   inv_diag::P
   timer::TimerOutput
 end
 
-# need inplace diagonal method
+"""
+$(TYPEDSIGNATURES)
+"""
 function JacobiPreconditioner(objective, u, p, timer = TimerOutput())
-  FEC.assemble_diagonal!(assembler(objective), mass!, u, p)
-  d_mass = FEC.diagonal(asm)
-  inv_diag = 1. ./ d_mass
-  return JacobiPreconditioner(inv_diag, timer)
+  P = JacobiPreconditioner(similar(u), timer)
+  update_preconditioner!(P, objective, u, p)
+  return P
 end
 
 function LinearAlgebra.ldiv!(y, P::JacobiPreconditioner, x)
@@ -131,47 +221,59 @@ function LinearAlgebra.mul!(y, P::JacobiPreconditioner, x)
   return nothing
 end
 
-function update_preconditioner!(P::JacobiPreconditioner, objective, u, p; verbose = false)
-  FEC.assemble_diagonal!(assembler(objective), mass, u, p)
-  d = FEC.diagonal(asm)
-  P.inv_diag .= 1. ./ d
+function update_preconditioner!(P::JacobiPreconditioner, H::AbstractMatrix; verbose = false)
+  @timeit timer(P) "JacobiPreconditioner - update_preconditioner!" begin
+    P.inv_diag .= _safe_inv_abs.(diag(H))
+  end
   return nothing
 end
 
-struct LLDLPreconditioner{P} <: AbstractPreconditioner
+_safe_inv_abs(d) = ifelse(iszero(d), one(d), inv(abs(d)))
+
+"""
+$(TYPEDEF)
+Incomplete factorization ``L |D| L^T``. The absolute value keeps it positive definite
+for an indefinite Hessian.
+$(TYPEDFIELDS)
+"""
+mutable struct LLDLPreconditioner{P, V} <: AbstractPreconditioner
   preconditioner::P
+  scratch::V
   timer::TimerOutput
 end
 
+"""
+$(TYPEDSIGNATURES)
+"""
 function LLDLPreconditioner(objective, u, p, timer = TimerOutput())
-  H = hessian_symmetric(objective, u, p)
-  P = LimitedLDLFactorizations.lldl(H)
-  return LLDLPreconditioner(P, timer)
+  @timeit timer "LLDLPreconditioner - setup" begin
+    F = _lldl(hessian(objective, u, p))
+  end
+  return LLDLPreconditioner(F, similar(u), timer)
+end
+
+function _lldl(H)
+  F = lldl(tril(H))
+  factorized(F) || error("Incomplete LDL factorization failed")
+  F.D .= abs.(F.D)
+  return F
+end
+
+function LinearAlgebra.mul!(y, P::LLDLPreconditioner, v)
+  F, w = P.preconditioner, P.scratch
+  # F.L is strictly lower triangular
+  L = F.L
+  w .= view(v, F.P)
+  mul!(w, L', view(v, F.P), true, true)
+  w .*= F.D
+  y[F.P] = w + L * w
+  return nothing
 end
 
 function update_preconditioner!(P::LLDLPreconditioner, H::AbstractMatrix; verbose = false)
   @timeit timer(P) "LLDLPreconditioner - update_preconditioner!" begin
-    H = Symmetric(H)
-    attempt = 1
-    while attempt < 10
-      if verbose
-        @info "Updating preconditioner, attempt = $attempt"
-      end
-      try
-        if attempt == 1
-          lldl_factorize!(P.preconditioner, H)
-        else
-          shift = 10.0^(-5 + attempt)
-          update_shift!(P.preconditioner, shift)
-          lldl_factorize!(P.preconditioner, H)
-        end
-        return nothing
-      catch e
-        @info e
-        @info "Failed to factor preconditioner. Attempting again"
-        attempt += 1 
-      end
-    end
+    # contact changes the sparsity, which the factorization can not follow
+    P.preconditioner = _lldl(H)
   end
   return nothing
 end

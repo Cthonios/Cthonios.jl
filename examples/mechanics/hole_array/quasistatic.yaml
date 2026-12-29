@@ -52,11 +52,6 @@ time:
   end time: 1.0
   number of time steps: 80
 
-linear solvers:
-  krylov:
-    type: KrylovSolver
-    solution method: cg
-
 solver:
   predictor:
     type: tangent

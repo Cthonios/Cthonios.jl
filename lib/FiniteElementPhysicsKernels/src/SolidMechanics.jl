@@ -1,3 +1,8 @@
+"""
+    SolidMechanics(formulation, model)
+
+Finite deformation solid mechanics with a model from ConstitutiveModels.
+"""
 struct SolidMechanics{NF, NP, NS, Form, Model} <: AbstractSolidMechanics{NF, NP, NS, Form, Model}
     formulation::Form
     constitutive_model::Model

@@ -1,5 +1,9 @@
 abstract type AbstractPredictor end
 
+"""
+$(TYPEDEF)
+Start from the solution of the last step.
+"""
 struct NoPredictor <: AbstractPredictor
 end
 
@@ -11,6 +15,11 @@ function solve!(::NoPredictor, objective, u, p, P)
     return nothing
 end
 
+"""
+$(TYPEDEF)
+Start from the linearized response to the increment of the boundary conditions.
+$(TYPEDFIELDS)
+"""
 struct TangentPredictor{A, F, V, P, S} <: AbstractPredictor
     assembler::A
     U::F

@@ -2,6 +2,11 @@ Base.@kwdef struct ImplicitSolverSettings
     verbose::Bool = true
 end
 
+"""
+$(TYPEDEF)
+Solve a load or time step with a predictor followed by a nonlinear solver.
+$(TYPEDFIELDS)
+"""
 struct ImplicitSolver{
     N,
     P1 <: AbstractPreconditioner,

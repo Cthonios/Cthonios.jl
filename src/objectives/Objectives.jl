@@ -1,3 +1,9 @@
+"""
+$(TYPEDEF)
+What [`run!`](@ref) writes to the Exodus file. `cauchy_stress` is written at every
+quadrature point.
+$(TYPEDFIELDS)
+"""
 Base.@kwdef struct OutputSettings
     # nodal variables
     acceleration::Bool       = false
@@ -57,6 +63,11 @@ function initialize_postprocessor(mesh, output_file, objective, output_settings)
     return pp
 end
 
+"""
+$(TYPEDSIGNATURES)
+Step from the initial to the end time of `p.times` and write the results to `output_file`.
+`initialize_settings` are the keywords of `initialize!` for `objective`.
+"""
 function run!(
     solver, objective::AbstractObjective, u, p,
     mesh, output_file;
@@ -67,16 +78,17 @@ function run!(
     pp = initialize_postprocessor(mesh, output_file, objective, output_settings)
     FES.initialize!(objective, u, p; initialize_settings...)
     time_end = p.times.time_end
-    n = 2
+    n_steps, n_outputs = 0, 1
     try
         # post-process first step in try block
-        postprocess!(pp, output_settings, n, objective, u, p)
+        postprocess!(pp, output_settings, n_outputs, objective, u, p)
         while FEC.current_time(p.times) < time_end - 1e3 * eps(time_end)
             step!(solver, objective, u, p; verbose = verbose)
-            if n % output_settings.output_exodus_every == 0
-                postprocess!(pp, output_settings, n, objective, u, p)
+            n_steps += 1
+            if n_steps % output_settings.output_exodus_every == 0
+                n_outputs += 1
+                postprocess!(pp, output_settings, n_outputs, objective, u, p)
             end
-            n = n + 1
         end
     finally
         close(pp)
@@ -90,17 +102,35 @@ function postprocess!(pp::PostProcessor, output_settings, n, objective::Abstract
     FEC.write_times(pp, n, FEC.current_time(p.times))
     dim = size(p.field, 1)
     if output_settings.acceleration
-        FEC.write_field(pp, n, _vector_field_names("acceleration", dim), p.field)
+        FEC.write_field(pp, n, _vector_field_names("acceleration", dim), _unknowns_to_field(objective, objective.a))
     end
     if output_settings.displacement
         FEC.write_field(pp, n, names(assembler(objective).dof.var), p.field)
     end
     if output_settings.velocity
-        FEC.write_field(pp, n, _vector_field_names("velocity", dim), p.field)
+        FEC.write_field(pp, n, _vector_field_names("velocity", dim), _unknowns_to_field(objective, objective.v))
     end
     if output_settings.cauchy_stress
         _write_cauchy_stress!(pp, n, objective, u, p)
     end
+end
+
+# objectives are made before the parameters, which is when Dirichlet dofs are removed
+function _resize_unknowns!(u, vs...)
+    for v in vs
+        length(v) == length(u) && continue
+        resize!(v, length(u))
+        fill!(v, zero(eltype(v)))
+    end
+    return nothing
+end
+
+# zero at the Dirichlet dofs, where only the displacement is known
+function _unknowns_to_field(objective, v)
+    V = create_field(objective)
+    fill!(V, zero(eltype(V)))
+    FEC.update_field_unknowns!(V, assembler(objective).dof, v)
+    return V
 end
 
 # The state is already converged when output is written, so the stress is
@@ -121,9 +151,9 @@ function _write_cauchy_stress!(pp, n, objective, u, p)
     FEC.assemble_quadrature_quantity!(
         storage, nothing, asm.dof, _cauchy_stress_qoi, u, p, FEC.AssembledStruct{ST}()
     )
-    for (b, block_name) in enumerate(keys(p.physics))
+    for (b, block_name) in enumerate(FEC.block_names(fspace))
         σ = FEC.block_view(storage, b)
-        FEC.write_field(pp, n, String(block_name), "cauchy_stress", Matrix(σ[1, :, :]))
+        FEC.write_field(pp, n, block_name, "cauchy_stress", Matrix(σ[1, :, :]))
     end
     return nothing
 end

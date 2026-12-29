@@ -1,5 +1,6 @@
 module FiniteElementSolvers
 
+export AMGPreconditioner
 export AbstractObjective
 export AugmentedLagrangeSolver
 export BoundConstrainedSolver
@@ -26,7 +27,9 @@ export update_preconditioner!
 export value
 export solve!
 
+import AlgebraicMultigrid as AMG
 import FiniteElementContainers as FEC
+import LimitedLDLFactorizations: factorized, lldl
 using Arpack
 using DocStringExtensions
 using FiniteElementContainers

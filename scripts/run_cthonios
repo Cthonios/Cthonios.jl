@@ -1,1 +1,3 @@
-julia --project=@. -e 'using Cthonios; Cthonios.cthonios_main(ARGS)' -- $@
+#!/bin/sh
+app="$(dirname "$(readlink -f "$0")")/../apps/analyze"
+exec julia --project="$app" "$app/src/CthoniosAnalyze.jl" "$@"

@@ -1,65 +1,74 @@
-using CairoMakie
+# Build the documentation with
+#
+#   julia --project=docs docs/make.jl
+#
+# Pass --draft to skip every code block, which takes seconds and is enough to
+# check text and links. Figures are missing from a draft.
 using Cthonios
 using Documenter
 using Literate
-using Meshes
 
-DocMeta.setdocmeta!(Cthonios, :DocTestSetup, :(using Cthonios); recursive=true)
+const DRAFT = "--draft" in ARGS
+const EXAMPLES = ["hole_array", "column_buckle", "self_contact_frame", "phase_field_fracture"]
+const GENERATED = joinpath(@__DIR__, "src", "generated")
 
-function update_mesh_location(content)
-  content = replace(content, "Base.source_dir() * \"" => "\"../../../examples/hole_array")
-  return content
+rm(GENERATED; force = true, recursive = true)
+for name in EXAMPLES
+    Literate.markdown(
+        joinpath(@__DIR__, "examples", "$name.jl"), GENERATED;
+        documenter = true, credit = false
+    )
 end
 
-LITERATE_OUTPUT = joinpath(@__DIR__, "src/generated/")
-
-# Literate.markdown(
-#   joinpath(@__DIR__, "../examples/hole_array/script.jl"), 
-#   LITERATE_OUTPUT,
-#   name="hole_array";
-#   preprocess=update_mesh_location
-# )
-
 makedocs(;
-  # modules=[Cthonios],
-  authors="Craig M. Hamel <cmhamel32@gmail.com> and contributors",
-  repo="https://github.com/Cthonios/Cthonios.jl/blob/{commit}{path}#{line}",
-  source="src",
-  sitename="Cthonios.jl",
-  format=Documenter.HTML(;
-    repolink="https://github.com/Cthonios/Cthonios.jl",
-    prettyurls=get(ENV, "CI", "false") == "true",
-    canonical="https://cthonios.github.io/Cthonios.jl",
-    edit_link="main",
-    assets=String[],
-    size_threshold_warn=5 * 102400,
-    size_threshold=10 * 102400
-    # size_threshold_ignore=[
-    #   "./generated/hole_array.md"
-    # ],
-  ),
-  pages=[
-    "Home"                => "index.md",
-    "Running Cthonios"    => "running_cthonios.md",
-    "Boundary Conditions" => "bcs.md",
-    "Domains"             => "domains.md",
-    "Iterators"           => "iterators.md",
-    "Materials"           => "materials.md",
-    "Objectives"          => "objectives.md",
-    "Physics"             => "physics.md",
-    "Sections"            => "sections.md",
-    "Solvers"             => [
-      "Linear solvers"    => "linear_solvers.md"
-      "Nonlinear solvers" => "nonlinear_solvers.md"
+    modules = [
+        Cthonios,
+        Cthonios.ContactMechanics,
+        Cthonios.FiniteElementPhysicsKernels,
+        Cthonios.FiniteElementSolvers
     ],
-    "Examples"            => [
-      "Hole Array" => "./generated/hole_array.md"
-    ]
-    # "TimeSteppers"        => "time_steppers.md"
-  ],
+    authors = "Craig M. Hamel <cmhamel32@gmail.com> and contributors",
+    repo = Remotes.GitHub("Cthonios", "Cthonios.jl"),
+    sitename = "Cthonios.jl",
+    format = Documenter.HTML(;
+        prettyurls = get(ENV, "CI", "false") == "true",
+        canonical = "https://cthonios.github.io/Cthonios.jl",
+        edit_link = "main",
+        size_threshold = nothing
+    ),
+    pages = [
+        "Home" => "index.md",
+        "Getting started" => "getting_started.md",
+        "Examples" => [
+            "Hole array" => "generated/hole_array.md",
+            "Column buckling" => "generated/column_buckle.md",
+            "Self-contact" => "generated/self_contact_frame.md",
+            "Phase field fracture" => "generated/phase_field_fracture.md"
+        ],
+        "Theory" => [
+            "Mechanics as minimization" => "theory/minimization.md",
+            "Contact" => "theory/contact.md",
+            "Phase field fracture" => "theory/phase_field.md",
+            "Dynamics and vibrations" => "theory/dynamics.md"
+        ],
+        "Manual" => [
+            "Simulations" => "manual/simulations.md",
+            "Objectives" => "manual/objectives.md",
+            "Solvers" => "manual/solvers.md",
+            "Contact" => "manual/contact.md"
+        ],
+        "API reference" => [
+            "Cthonios" => "api/cthonios.md",
+            "Solvers" => "api/solvers.md",
+            "Physics" => "api/physics.md",
+            "Contact" => "api/contact.md"
+        ]
+    ],
+    checkdocs = :none,
+    draft = DRAFT,
+    warnonly = DRAFT
 )
 
-deploydocs(;
-  repo="github.com/Cthonios/Cthonios.jl",
-  devbranch="main",
-)
+if !DRAFT
+    deploydocs(; repo = "github.com/Cthonios/Cthonios.jl", devbranch = "main")
+end

@@ -5,213 +5,160 @@ using ConstitutiveModels
 using Cthonios
 using Exodus
 using FiniteElementContainers
-using LinearAlgebra
-using SparseArrays
+using YAML
 
-const PHYSICS_LIBRARY = (
-    SolidMechanics(PlaneStrain(), Gent()),
-    SolidMechanics(PlaneStrain(), NeoHookean()),
-    #
-    SolidMechanics(ThreeDimensional(), Gent()),
-    SolidMechanics(ThreeDimensional(), NeoHookean())
+const FORMULATIONS = Dict(
+    "PlaneStrain"      => PlaneStrain(),
+    "ThreeDimensional" => ThreeDimensional()
 )
-const VALID_APP_NAMES = [
-    "eigen",
-    "explicit",
-    "quasistatic"
-]
+const MODELS = Dict(
+    "Gent"       => Hyperelastic(Gent()),
+    "NeoHookean" => Hyperelastic(NeoHookean())
+)
+const PRECONDITIONERS = Dict(
+    "amg"      => AMGPreconditioner,
+    "cholesky" => CholeskyPreconditioner,
+    "jacobi"   => JacobiPreconditioner,
+    "lldl"     => LLDLPreconditioner,
+    "none"     => NoPreconditioner
+)
+const PREDICTORS = Dict(
+    "none"    => NoPredictor,
+    "tangent" => TangentPredictor
+)
 
-function _setup_physics(sim, fspace)
-    materials_settings = IP.get_nested_block(sim.input_settings.parser, "materials")
-    physics_settings = IP.get_nested_block(sim.input_settings.parser, "physics")
-    material_assignments = physics_settings["material assignment"]::Dict{String, Any}
-
-    # first do a check to make sure all blocks are present in some material
-    assigned_blocks = Dict{String, Dict{String, String}}()
-    for (mat_name, mat_assignment) in material_assignments
-        temp = mat_assignment::Dict{String, Any}
-        blocks = IP.get_string_array(temp, "blocks", sim.input_settings.parser.input_style)
-        for block in blocks
-            if !haskey(assigned_blocks, block)
-                model_name = temp["model"]::String
-                assigned_blocks[block] = Dict{String, String}("mat_name" => mat_name, "model_name" => model_name)
-            else
-                @assert false "Repeat material assignment found."
-            end
-        end
-    end
-
-    # check that all blocks are represented
-    mesh_blocks = sim.mesh.element_block_names
-    physics = AbstractPhysics[]
-    properties = Vector{Float64}[]
-    initial_states = Vector{Float64}[]
-    for block in mesh_blocks
-        @assert haskey(assigned_blocks, block)
-        mat_name, model_name = assigned_blocks[block]["mat_name"], assigned_blocks[block]["model_name"]
-        params = materials_settings[mat_name]::Dict{String, Any}
-        params = params[model_name]::Dict{String, Any}
-        # params = PropertyInputs(params)
-        println(Core.stdout, "Block = ", block)
-        if model_name == "Gent"
-            temp_physics = PHYSICS_LIBRARY[1]
-            temp_props = create_properties(temp_physics, params)
-            temp_state = create_initial_state(temp_physics)
-        elseif model_name == "NeoHookean"
-            temp_physics = PHYSICS_LIBRARY[2]
-            temp_props = create_properties(temp_physics, params)
-            temp_state = create_initial_state(temp_physics)
-        else
-            @assert false
-        end
-        push!(initial_states, temp_state)
-        push!(physics, temp_physics)
-        push!(properties, temp_props)
-        # push!(nstates, length(temp_state))
-    end
-
-    # TODO need to actually fill this later
-    sizes = FiniteElementContainers.block_quadrature_sizes(fspace)
-    nstates = map(length, initial_states)
-    state_old = L2Field(undef, Float64, nstates, sizes)
-    state_new = L2Field(undef, Float64, nstates, sizes)
-    # loop one more time
-    for b in axes(mesh_blocks, 1)
-        bv_old = FiniteElementContainers.block_view(state_old, b)
-        bv_new = FiniteElementContainers.block_view(state_new, b)
-        for e in axes(bv_old, 2)
-            for q in axes(bv_old, 1)
-                temp_state = initial_states[b]
-                for s in axes(temp_state, 1)
-                    bv_old[s, q, e] = temp_state[s]
-                    bv_new[s, q, e] = temp_state[s]
-                end
-            end
-        end
-    end
-    return physics, properties, state_old, state_new
+function FEC.InputFileParser._parse_yaml_file(input_file::String)
+    return YAML.load_file(input_file, YAML.StaticConstructor())
 end
 
-function _cthonios_app_generic_setup(app_name::String, ::Val{D}, ::Val{N}, ARGS::Vector{String}) where {D, N}
-    #####################################
-    # need to define some types
-    #####################################
-    SFT = AT.ScalarExpressionFunction{Float64}
-    VFT = AT.VectorExpressionFunction{N, Float64}
-    SPT = FEC.CSCMatrix()
+function _lookup(options, name, what)
+    haskey(options, name) && return options[name]
+    error("Unknown $what \"$name\", expected one of $(join(sort!(collect(keys(options))), ", "))")
+end
 
-    ##################################################
-    # Setup app
-    ##################################################
-    app = AT.App{D, N}(app_name)
-    AT.add_cli_arg!(app, "--dimension"; is_required = false, short_name = "-d")
-    sim = AT.setup(app, ARGS)
+_block(settings, key) = get(settings, key, Dict{String, Any}())
 
-    #####################################
-    # setup function space
-    #####################################
-    V = FunctionSpace{true}(sim.mesh, H1Field, Lagrange)
-    u = VectorFunction(V, "displ")
-    dof = DofManager{false}(u)
-    asm = SparseMatrixAssembler{SPT, true, false}(dof)
+function _setup_physics(sim)
+    parser = sim.input_settings.parser
+    materials = IP.get_nested_block(parser, "materials")
+    settings = IP.get_nested_block(parser, "physics")
+    formulation = _lookup(FORMULATIONS, settings["kinematics"], "kinematics")
 
-    # now need to parse materials
-    physics, properties, state_old, state_new = _setup_physics(sim, V)
-    physics = SolidMechanics{D, 2, 0, PlaneStrain, NeoHookean}[]
-    for _ in 1:FiniteElementContainers.num_blocks(V)
-        push!(physics, SolidMechanics(PlaneStrain(), NeoHookean()))
+    physics, props = Dict{String, Any}(), Dict{String, Any}()
+    for (material, assignment) in settings["material assignment"]
+        model = assignment["model"]
+        for block in IP.get_string_array(assignment, "blocks", parser.input_style)
+            haskey(physics, block) && error("Block $block has more than one material")
+            physics[block] = SolidMechanics(formulation, _lookup(MODELS, model, "model"))
+            props[block] = create_properties(physics[block], materials[material][model])
+        end
     end
+    names = Tuple(Symbol.(keys(physics)))
+    return NamedTuple{names}(Tuple(values(physics))), props
+end
 
-    # create objective
-    p = FEC.TypeStableParameters{SFT, VFT}(
-        sim.mesh, asm,
-        physics, properties, state_old, state_new,
-        sim.ics, 
-        sim.dbcs, sim.nbcs, sim.pbcs, sim.srcs,
-        sim.input_settings.time.time
+function _setup(objective_type, sim)
+    sim.input_settings.time.time === nothing && error("The input file has no \"time\" section")
+    physics, props = _setup_physics(sim)
+    asm = Cthonios.setup_assembler(objective_type, sim.mesh, physics)
+    p = create_parameters(
+        sim.mesh, asm, physics, props;
+        dirichlet_bcs = sim.dbcs,
+        neumann_bcs   = sim.nbcs,
+        sources       = sim.srcs,
+        times         = sim.input_settings.time.time
     )
-    u = create_unknowns(asm)
-    return asm, u, p
+    return objective_type(asm), create_unknowns(asm), p
 end
 
-function _cthonios_app_generic_run(solver, objective, u, p)
-    Cthonios.initialize!(objective, u, p)
-    # time_end = p.times.time_end
-    # n = 2
-    # # Cthonios.gradient(objective, u, p)
-    # while FiniteElementContainers.current_time(p.times) < time_end - 1e3 * eps(time_end)
-    #     Cthonios.step!(solver, objective, u, p)
-    #     n = n + 1
-    # end
+function _quasistatic(sim, output_file)
+    isempty(sim.ics) || error("quasistatic does not support initial conditions")
+    objective, u, p = _setup(QuasiStaticObjective, sim)
+    settings = _block(sim.input_settings.parser.data, "solver")
+    nonlinear = _block(settings, "nonlinear solver")
+    type = get(nonlinear, "type", "TrustRegionSolver")
+    type == "TrustRegionSolver" || error("Unknown nonlinear solver \"$type\", expected TrustRegionSolver")
+    kwargs = (Symbol(replace(k, " " => "_")) => v for (k, v) in nonlinear if k != "type")
+
+    P = _lookup(
+        PRECONDITIONERS,
+        get(_block(settings, "preconditioner"), "type", "cholesky"), "preconditioner"
+    )
+    predictor = _lookup(
+        PREDICTORS,
+        get(_block(settings, "predictor"), "type", "tangent"), "predictor"
+    )
+    solver = ImplicitSolver(
+        TrustRegionSolver(objective, u, p; kwargs...),
+        P(objective, u, p),
+        predictor(objective, u, p)
+    )
+    Cthonios.run!(solver, objective, u, p, sim.mesh, output_file)
 end
 
-function _cthonios_explicit(ARGS::Vector{String}, dimension::Val{D}) where D
-    # TODO need to read from input or figure this out
-    CFL = 0.1
-    asm, u, p = _cthonios_app_generic_setup("explicit", dimension, dimension, ARGS)
-    objective = ExplicitDynamicsObjective(asm, CFL)
+function _explicit(sim, output_file)
+    objective, u, p = _setup(ExplicitDynamicsObjective, sim)
+    CFL = get(sim.input_settings.time.dict, "CFL", 0.1)
+    vel_ics = InitialConditions(sim.mesh, Cthonios.assembler(objective).dof, sim.ics)
     solver = ExplicitSolver(objective, u, p)
-    _cthonios_app_generic_run(solver, objective, u, p)
+    Cthonios.run!(
+        solver, objective, u, p, sim.mesh, output_file;
+        initialize_settings = (; CFL = CFL, vel_ics = vel_ics)
+    )
 end
 
-function _cthonios_quasistatic(ARGS::Vector{String}, dimension::Val{D}) where D
-    asm, p = _cthonios_app_generic_setup("quasistatic", dimension, dimension, ARGS)
-    objective = QuasiStaticObjective(asm)
-    # Cthonios.initialize!(objective)
-
+function _eigen(sim, output_file)
+    isempty(sim.ics) || error("eigen does not support initial conditions")
+    objective, u, p = _setup(EigenObjective, sim)
+    n_modes = get(_block(sim.input_settings.parser.data, "solver"), "number of modes", 10)
+    solver = EigenSolver(objective, u, p, n_modes)
+    Cthonios.run!(solver, objective, u, p, sim.mesh, output_file)
 end
 
-function _get_app_name(ARGS::Vector{String})
-    app_name = ARGS[1]
-    @assert app_name in VALID_APP_NAMES
-    return app_name
-end
-
-function _get_dimension_cli_arg(ARGS::Vector{String})
-    if "-d" in ARGS
-        id = findfirst(x -> x == "-d", ARGS)
-    elseif "--dimension" in ARGS
-        id = findfirst(x -> x == "--dimension", ARGS)
-    else
-        @assert false
-    end
-    dimension = parse(Int, ARGS[id + 1])
-    @assert dimension == 2 || dimension == 3
-    return dimension, id
-end
+const ANALYSES = Dict(
+    "eigen"       => _eigen,
+    "explicit"    => _explicit,
+    "quasistatic" => _quasistatic
+)
 
 function _help_message()
     println(
-        Core.stdout, 
-        "Cthonios cli usage:\n\n",
-        "cthonios <app-name>\n",
-        "  -d <number of dimensions>\n",
-        "  -i <name of input file>\n",
-        "  -l <name of file to log to>\n"
+        """
+        usage: cthonios <analysis> -d <dimension> -i <input file> -l <log file> [-o <output file>]
+
+          <analysis>             $(join(sort!(collect(keys(ANALYSES))), ", "))
+          -d, --dimension        2 or 3
+          -i, --input-file       TOML or YAML file, paths in it are relative to the working directory
+          -l, --log-file         file to log the input to
+          -o, --output-file      Exodus file for the results, output.exo by default
+          -h, --help             show this message"""
     )
 end
 
-function @main(ARGS::Vector{String})
-    if ARGS[1] == "-h" || ARGS[1] == "--help"
+function analyze(args::Vector{String})
+    if isempty(args) || "-h" in args || "--help" in args
         _help_message()
-        Sys.exit()
+        return nothing
     end
-    app_name = _get_app_name(ARGS)
-    dimension, id = _get_dimension_cli_arg(ARGS)
-    # purge the app anem and dimension from ARGS
-    # deleteat!(ARGS, [1, id, id + 1])
-    println(Core.stdout, "App name  = ", app_name)
-    println(Core.stdout, "Dimension = ", dimension)
-    if dimension == 2
-        dim = Val{2}()
-    elseif dimension == 3
-        dim = Val{3}()
-    end
+    run_analysis = _lookup(ANALYSES, first(args), "analysis")
+    id = findfirst(in(("-d", "--dimension")), args)
+    dimension = id === nothing || id == length(args) ? "" : args[id + 1]
+    dimension in ("2", "3") || error("Set the dimension with -d 2 or -d 3")
+    D = parse(Int, dimension)
 
-    if app_name == "explicit"
-        _cthonios_explicit(ARGS, dim)
-    elseif app_name == "quasistatic"
-        _cthonios_quasistatic(ARGS, dim)
+    app = AT.App{D, D}(first(args))
+    AT.add_cli_arg!(app, "--dimension"; short_name = "-d")
+    AT.add_cli_arg!(app, "--output-file"; default = "output.exo", is_required = false, short_name = "-o")
+    sim = AT.setup(app, args)
+    try
+        run_analysis(sim, AT.get_cli_arg(app, "--output-file"))
+    finally
+        close(sim.log_file)
     end
+    return nothing
+end
+
+function @main(ARGS::Vector{String})
+    analyze(ARGS)
     return 0
 end

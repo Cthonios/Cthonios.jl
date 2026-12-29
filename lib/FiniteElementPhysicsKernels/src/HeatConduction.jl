@@ -1,3 +1,8 @@
+"""
+    HeatConduction()
+
+Heat conduction with a constant heat capacity and Fourier's law.
+"""
 struct HeatConduction <: AbstractPhysics{1, 3, 0}
     constitutive_model::ConstitutiveModels.Thermal
 end
